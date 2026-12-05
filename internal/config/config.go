@@ -149,7 +149,13 @@ func (st *Store) Save(ns Settings) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(st.path, data, 0o600); err != nil {
+	// 先写临时文件再改名：写到一半断电/被杀，也不会把原配置截断成半个文件。
+	tmp := st.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, st.path); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	st.s = ns
@@ -182,9 +188,34 @@ func NormalizeKey(k string) string {
 	if len(k) >= 7 && strings.EqualFold(k[:7], "bearer ") {
 		k = strings.TrimSpace(k[7:])
 	}
-	// 用户常把整行导出的 “API_KEY=sk-xxx” 一起粘进来
-	if i := strings.IndexAny(k, "="); i > 0 && i < 20 {
-		k = strings.TrimSpace(k[i+1:])
+	// 用户常把整行导出的 “API_KEY=sk-xxx” 一起粘进来。
+	// 只在等号左边是合法环境变量名（字母数字下划线）时才剥前缀，
+	// 免得把 base64/JWT 风格密钥自带的 = 当成赋值号截断。
+	if i := strings.IndexByte(k, '='); i > 0 && i <= 32 && isEnvName(k[:i]) {
+		rest := strings.TrimSpace(k[i+1:])
+		// 值必须以字母或数字开头：base64/JWT 风格的密钥常带 ==、+/ 等填充字符，
+		// 一旦把这种 = 当赋值号剥掉，密钥就被截断了。
+		if len(rest) >= 8 && isKeyStart(rest[0]) {
+			k = rest
+		}
 	}
 	return strings.Trim(k, `"'`)
+}
+
+func isEnvName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isKeyStart(c byte) bool {
+	return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"codesubtitle/internal/llm"
@@ -62,16 +63,28 @@ func writable(dir string) bool {
 // Dir 返回实际生效的缓存目录，界面上要显示给用户看。
 func (c *Cache) Dir() string { return c.dir }
 
-// Key 由「文件内容 + 模型 + 提示词版本」共同决定。
-// 加上模型与提示词版本，换模型或改提示词都会自动重新翻译，不会串用旧结果。
-func (c *Cache) Key(model, content string) string {
+// Key 由「文件内容 + 模型 + 接口地址 + 提示词版本」共同决定。
+// 加上模型、接口地址与提示词版本，换模型/换中转站/改提示词都会自动重新翻译，
+// 不会串用旧结果。
+func (c *Cache) Key(model, baseURL, content string) string {
 	h := sha256.New()
 	h.Write([]byte(content))
 	h.Write([]byte{0})
 	h.Write([]byte(model))
 	h.Write([]byte{0})
+	h.Write([]byte(normalizeBase(baseURL)))
+	h.Write([]byte{0})
 	h.Write([]byte(llm.PromptVersion))
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// normalizeBase 把接口地址收敛成稳定形式，避免大小写、结尾斜杠造成多份缓存。
+func normalizeBase(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for strings.HasSuffix(s, "/") {
+		s = strings.TrimSuffix(s, "/")
+	}
+	return s
 }
 
 // Load 读取缓存；不存在、损坏、格式变了一律当作未命中。
@@ -87,10 +100,25 @@ func (c *Cache) Load(key string, wantLines int) ([]llm.SubLine, bool) {
 	if e.Key != key || e.PromptVer != llm.PromptVersion || len(e.Lines) != wantLines {
 		return nil, false
 	}
+	// 全空的缓存一律视为未命中：这份结果只会让用户看到一片空白，
+	// 却不花一分钱地“命中”，必须让它重新翻译。
+	if allEmpty(e.Lines) {
+		return nil, false
+	}
 	return e.Lines, true
 }
 
+func allEmpty(subs []llm.SubLine) bool {
+	for _, s := range subs {
+		if strings.TrimSpace(s.ZH) != "" || s.Risk != llm.RiskNone {
+			return false
+		}
+	}
+	return true
+}
+
 // Save 写入缓存。写失败不算致命问题，只是下次会重新花钱翻译。
+// 临时文件用 CreateTemp 生成唯一名字，避免两个页面同时写同一份缓存时互相踩。
 func (c *Cache) Save(key, model, path string, subs []llm.SubLine) error {
 	e := entry{
 		Key:       key,
@@ -104,11 +132,25 @@ func (c *Cache) Save(key, model, path string, subs []llm.SubLine) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(c.dir, key+".tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	f, err := os.CreateTemp(c.dir, key+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(c.dir, key+".json"))
+	tmp := f.Name()
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(c.dir, key+".json")); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // Prune 清理超过 maxAge 的缓存文件，避免目录无限膨胀。

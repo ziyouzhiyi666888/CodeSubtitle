@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"codesubtitle/internal/config"
@@ -84,6 +85,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "接口地址不能为空")
 		return
 	}
+	if !validBaseURL(req.BaseURL) {
+		writeErr(w, http.StatusBadRequest, "接口地址必须是 http:// 或 https:// 开头的完整地址")
+		return
+	}
 	if strings.TrimSpace(req.Model) == "" {
 		writeErr(w, http.StatusBadRequest, "模型名不能为空")
 		return
@@ -100,6 +105,18 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]interface{}{"ok": true})
+}
+
+// validBaseURL 只接受 http/https 的完整地址，挡住 file:// 之类的怪东西。
+func validBaseURL(s string) bool {
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	return u.Host != ""
 }
 
 // resolve 用请求里的临时参数覆盖已保存配置；api_key 为空时沿用已保存的。
@@ -309,7 +326,7 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	content := strings.Join(fe.Lines, "\n")
-	key := s.cache.Key(s.store.Get().Model, content)
+	key := s.cache.Key(s.store.Get().Model, s.store.Get().BaseURL, content)
 
 	resp := map[string]interface{}{
 		"path":     fe.Path,
@@ -344,9 +361,20 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
+	// 所有写操作都过同一把锁：批次事件和心跳可能来自不同协程，
+	// 交错写入会把 SSE 帧写坏。
+	var (
+		writeMu sync.Mutex
+		closed  bool
+	)
 	send := func(event string, v interface{}) bool {
 		data, err := json.Marshal(v)
 		if err != nil {
+			return false
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if closed {
 			return false
 		}
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data); err != nil {
@@ -355,6 +383,36 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 		return true
 	}
+
+	// 心跳：每 20 秒一个 SSE 注释帧，防止安全软件/代理把空闲连接掐掉。
+	stopPing := make(chan struct{})
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
+		t := time.NewTicker(20 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				writeMu.Lock()
+				if !closed {
+					if _, err := io.WriteString(w, ": ping\n\n"); err == nil {
+						flusher.Flush()
+					}
+				}
+				writeMu.Unlock()
+			case <-stopPing:
+				return
+			}
+		}
+	}()
+	defer func() {
+		writeMu.Lock()
+		closed = true
+		writeMu.Unlock()
+		close(stopPing)
+		<-pingDone
+	}()
 
 	q := r.URL.Query()
 	force := q.Get("force") == "1"
@@ -380,7 +438,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	content := strings.Join(fe.Lines, "\n")
-	key := s.cache.Key(st.Model, content)
+	key := s.cache.Key(st.Model, st.BaseURL, content)
 
 	// 缓存命中：0 毫秒返回，不产生任何 API 调用。
 	if !force {
@@ -400,7 +458,8 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 		full[i] = llm.SubLine{Line: i + 1, Risk: llm.RiskNone}
 	}
 
-	allOK := true
+	allOK := true   // 每一批都没报错
+	allFull := true // 每一批的行号都完整对上了，才敢写缓存
 	client := llm.New(st.BaseURL, st.APIKey, st.Model)
 
 	translate.Run(r.Context(), client, fe.Lang, fe.Lines, translate.Workers, func(res translate.Result) {
@@ -411,13 +470,18 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		if !res.Full {
+			// 部分行号没对上：界面照常显示已回来的部分，但这份结果不写缓存，
+			// 否则一份漏行的字幕会被缓存永久固化。
+			allFull = false
+		}
 		translate.Apply(full, res.Subs)
 		send("batch", map[string]interface{}{
 			"from": res.Batch.From, "to": res.Batch.To, "lines": res.Subs,
 		})
 	})
 
-	if allOK && r.Context().Err() == nil {
+	if allOK && allFull && r.Context().Err() == nil {
 		if err := s.cache.Save(key, st.Model, fe.Path, full); err == nil {
 			send("done", map[string]interface{}{"cached": false, "saved": true})
 			return

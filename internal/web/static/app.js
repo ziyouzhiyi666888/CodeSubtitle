@@ -10,6 +10,9 @@
     lang: 'text',
     lines: [],
     subs: [],
+    rowIndex: {},
+    openSeq: 0,
+    failCount: 0,
     cc: true,
     riskOnly: false,
     total: 0,
@@ -193,11 +196,13 @@
   async function openFile(p, el) {
     if (!state.pid) return;
     closeES();
+    // 每次打开记一个代次号：连点 A、B 时，A 的慢响应回来会被丢弃，
+    // 否则代码区是 A、state.path 是 B，字幕会贴到错的代码上。
+    var seq = ++state.openSeq;
     var nodes = document.querySelectorAll('.node.file');
     for (var i = 0; i < nodes.length; i++) nodes[i].classList.remove('active');
     if (el) el.classList.add('active');
 
-    state.path = p;
     $('empty').hidden = true;
     $('code').hidden = false;
     $('btnRetry').hidden = false;
@@ -205,8 +210,11 @@
 
     try {
       var res = await api('/api/file?pid=' + enc(state.pid) + '&path=' + enc(p));
+      if (seq !== state.openSeq) return;
+      state.path = p;
       renderFile(res);
     } catch (e) {
+      if (seq !== state.openSeq) return;
       toast('打开失败：' + e.message);
     }
   }
@@ -215,12 +223,16 @@
     state.lines = res.code || [];
     state.lang = res.language || 'text';
     state.subs = new Array(state.lines.length).fill(null);
+    state.rowIndex = {};
     state.total = 0;
     state.done = 0;
+    state.failCount = 0;
 
     var frag = document.createDocumentFragment();
     for (var i = 0; i < state.lines.length; i++) {
-      frag.appendChild(rowEl(i + 1, state.lines[i]));
+      var row = rowEl(i + 1, state.lines[i]);
+      state.rowIndex[i + 1] = row;
+      frag.appendChild(row);
     }
     var code = $('code');
     code.innerHTML = '';
@@ -249,11 +261,11 @@
 
   function applySub(s) {
     if (!s || typeof s.line !== 'number') return;
-    var row = $('code').querySelector('.row[data-line="' + s.line + '"]');
+    var row = state.rowIndex[s.line];
     if (!row) return;
     state.subs[s.line - 1] = s;
 
-    var sl = row.querySelector('.sl');
+    var sl = row.lastElementChild;
     var risk = s.risk || 'none';
     row.classList.toggle('risk-danger', risk === 'danger');
     row.classList.toggle('risk-warn', risk === 'warn');
@@ -284,12 +296,15 @@
     var url = '/api/translate?pid=' + enc(state.pid) + '&path=' + enc(state.path) + (force ? '&force=1' : '');
     var es = new EventSource(url);
     state.es = es;
+    state.failCount = 0;
+    $('bar').classList.remove('bad');
     setProgress(0, 1);
 
     es.addEventListener('meta', function (e) {
       var d = JSON.parse(e.data);
       state.total = d.batches || 1;
       state.done = 0;
+      state.failCount = 0;
       setProgress(0, state.total);
     });
 
@@ -297,18 +312,27 @@
       var d = JSON.parse(e.data);
       (d.lines || []).forEach(applySub);
       state.done++;
-      setProgress(state.done, state.total);
+      setProgress(state.done, state.total, state.failCount);
     });
 
     es.addEventListener('fail', function (e) {
       var d = JSON.parse(e.data);
+      state.failCount++;
       toast('第 ' + d.from + '–' + d.to + ' 行翻译失败：' + d.message);
     });
 
     es.addEventListener('done', function (e) {
       var d = JSON.parse(e.data);
       closeES();
-      setProgress(state.total, state.total);
+      if (state.failCount > 0) {
+        // 有批次失败就不能显示“翻译完成”：否则用户以为空白行本来就没有字幕。
+        $('progress').hidden = false;
+        $('bar').style.width = '100%';
+        $('bar').classList.add('bad');
+        $('ptext').textContent = '完成，但 ' + state.failCount + ' 批失败，请点「重新翻译」';
+      } else {
+        setProgress(state.total, state.total, 0);
+      }
       setTimeout(hideProgress, 1400);
       if (d.cached) toast('已命中本地缓存，0 消耗');
     });
@@ -321,14 +345,15 @@
     };
   }
 
-  function setProgress(done, total) {
+  function setProgress(done, total, fails) {
     var box = $('progress');
     box.hidden = false;
     var pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
     $('bar').style.width = pct + '%';
+    var f = fails || 0;
     $('ptext').textContent = done >= total && total > 0
-      ? '翻译完成 ' + total + '/' + total
-      : '翻译中 ' + done + '/' + total + ' 批';
+      ? (f > 0 ? '完成，但 ' + f + ' 批失败' : '翻译完成 ' + total + '/' + total)
+      : '翻译中 ' + done + '/' + total + ' 批' + (f > 0 ? '（' + f + ' 批失败）' : '');
   }
 
   function hideProgress() {
@@ -453,7 +478,13 @@
   function applyProvider(id) {
     var p = state.providers.filter(function (x) { return x.id === id; })[0];
     if (!p) return;
-    if (p.base_url) $('fBase').value = p.base_url;
+    if (p.base_url) {
+      $('fBase').value = p.base_url;
+    } else {
+      // 自定义：把上一家的地址与模型清空，避免“provider=custom 但填着 deepseek 地址”的混合配置。
+      $('fBase').value = '';
+      $('fModel').value = '';
+    }
     $('fHint').textContent = p.hint || '';
     var dl = $('modelList');
     dl.innerHTML = '';

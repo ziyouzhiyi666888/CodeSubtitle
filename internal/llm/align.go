@@ -3,7 +3,6 @@ package llm
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -20,10 +19,14 @@ type looseSub struct {
 //
 // 这里是整个项目的“防串行”核心：提示词只能降低出错概率，
 // 真正保证对齐的是这一段——按 line 落位、缺失行补空、越界行丢弃。
-func Parse(raw string, from, count int) ([]SubLine, error) {
+//
+// 第二个返回值 matched 是真正落在 [from, from+count) 里的行数。
+// 调用方必须看它：matched 为 0 说明这一批整批跑偏（相对编号、0 起编号、
+// 或者模型答非所问），此时绝不能再当成功写进缓存。
+func Parse(raw string, from, count int) ([]SubLine, int, error) {
 	objs := decodeObjects(stripFence(raw))
 	if len(objs) == 0 {
-		return nil, fmt.Errorf("模型返回的内容里找不到可解析的 JSON 对象，原文开头：%s", preview(raw))
+		return nil, 0, fmt.Errorf("模型返回的内容里找不到可解析的 JSON 对象，原文开头：%s", preview(raw))
 	}
 
 	byLine := make(map[int]SubLine, count)
@@ -44,6 +47,12 @@ func Parse(raw string, from, count int) ([]SubLine, error) {
 		byLine[ln] = s
 	}
 
+	// 一行都没落进来：模型编号方式错了（常见是相对编号或 0 起编号）。
+	// 这种结果必须当失败处理，否则整批空白会被写进缓存永久固化。
+	if len(byLine) == 0 {
+		return nil, 0, fmt.Errorf("模型返回的行号全部落在 %d-%d 之外，疑似相对编号或 0 起编号，本批作废", from, from+count-1)
+	}
+
 	out := make([]SubLine, 0, count)
 	for i := 0; i < count; i++ {
 		ln := from + i
@@ -54,7 +63,7 @@ func Parse(raw string, from, count int) ([]SubLine, error) {
 		// 模型漏了这一行：补一条空字幕，界面保持整齐，不报错。
 		out = append(out, SubLine{Line: ln, Risk: RiskNone})
 	}
-	return out, nil
+	return out, len(byLine), nil
 }
 
 // stripFence 去掉 ```json ... ``` 包裹，以及数组前后的解释性文字。
@@ -69,22 +78,52 @@ func stripFence(s string) string {
 	return s
 }
 
-// decodeObjects 先按整体数组解析，失败则退化为逐个花括号对象提取。
-// 这样即使模型少写了一个 ]，也能救回大部分内容。
+// decodeObjects 先按整体数组解析，失败则退化为按花括号配对逐个提取。
+// 用配对扫描而不是正则，是因为正则遇到 zh 里带 {} 的模板字符串会截断对象。
 func decodeObjects(s string) []looseSub {
 	var arr []looseSub
 	if err := json.Unmarshal([]byte(s), &arr); err == nil && len(arr) > 0 {
 		return arr
 	}
 
-	// 兜底：容忍对象内部有嵌套花括号的情况很少见，这里只处理常规一行一个对象。
-	re := regexp.MustCompile(`\{[^{}]*\}`)
-	matches := re.FindAllString(s, -1)
-	out := make([]looseSub, 0, len(matches))
-	for _, m := range matches {
-		var o looseSub
-		if json.Unmarshal([]byte(m), &o) == nil {
-			out = append(out, o)
+	var out []looseSub
+	depth, start := 0, -1
+	inStr, escaped := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			if escaped {
+				escaped = false
+				continue
+			}
+			switch c {
+			case '\\':
+				escaped = true
+			case '"':
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '{':
+			if depth == 0 {
+				start = i
+			}
+			depth++
+		case '}':
+			if depth == 0 {
+				continue
+			}
+			depth--
+			if depth == 0 && start >= 0 {
+				var o looseSub
+				if json.Unmarshal([]byte(s[start:i+1]), &o) == nil {
+					out = append(out, o)
+				}
+				start = -1
+			}
 		}
 	}
 	return out

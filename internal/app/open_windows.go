@@ -38,6 +38,10 @@ func Fatal(title, msg string) {
 		uintptr(unsafe.Pointer(titlePtr)),
 		0x10, // MB_ICONERROR
 	)
+
+	// 和非 Windows 分支保持一致：启动失败必须是失败退出码，
+	// 否则批处理/快捷方式会把“弹了个错误框然后退出”当成启动成功。
+	os.Exit(1)
 }
 
 // Logf 在 GUI 模式下写到调试日志，便于排查启动问题。

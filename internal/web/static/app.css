@@ -57,6 +57,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .progress .track { flex: 1; height: 6px; background: #eceefa; border-radius: 99px; overflow: hidden; }
 .progress .bar { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #6366f1, #a855f7); transition: width .25s ease; }
 .progress .ptext { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.progress .bar.bad { background: linear-gradient(90deg, #f59e0b, #ef4444); }
 
 .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 

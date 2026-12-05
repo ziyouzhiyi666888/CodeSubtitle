@@ -164,7 +164,8 @@ type streamChunk struct {
 }
 
 // Translate 请求一批代码的中文字幕。
-func (c *Client) Translate(ctx context.Context, lang string, from int, lines []string) ([]SubLine, error) {
+// 第二个返回值是本批真正对齐成功的行数，供上层判断能否写缓存。
+func (c *Client) Translate(ctx context.Context, lang string, from int, lines []string) ([]SubLine, int, error) {
 	req := c.buildRequest(lang, from, lines)
 
 	resp, err := c.post(ctx, req)
@@ -174,7 +175,7 @@ func (c *Client) Translate(ctx context.Context, lang string, from int, lines []s
 		resp, err = c.post(ctx, req)
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 
@@ -185,10 +186,10 @@ func (c *Client) Translate(ctx context.Context, lang string, from int, lines []s
 		content, err = readWhole(resp.Body)
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if strings.TrimSpace(content) == "" {
-		return nil, fmt.Errorf("模型返回了空内容，可能被内容策略拦截或输出被截断")
+		return nil, 0, fmt.Errorf("模型返回了空内容，可能被内容策略拦截或输出被截断")
 	}
 	return Parse(content, from, len(lines))
 }
@@ -237,6 +238,7 @@ func readStream(r io.Reader) (string, error) {
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
 	var b strings.Builder
+	truncated := false
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), "\r")
 		if !strings.HasPrefix(line, "data:") {
@@ -263,10 +265,16 @@ func readStream(r io.Reader) (string, error) {
 			if choice.Message.Content != "" {
 				b.WriteString(choice.Message.Content)
 			}
+			if choice.FinishReason == "length" {
+				truncated = true
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return b.String(), fmt.Errorf("读取流式响应失败：%v", err)
+	}
+	if truncated {
+		return b.String(), fmt.Errorf("模型输出被 max_tokens 上限截断，本批字幕不完整，请重试或改用输出更长的模型")
 	}
 	return b.String(), nil
 }
@@ -284,10 +292,17 @@ func readWhole(r io.Reader) (string, error) {
 		return "", fmt.Errorf("模型报错：%s", v.Error.Message)
 	}
 	var b strings.Builder
+	truncated := false
 	for _, choice := range v.Choices {
 		if choice.Message.Content != "" {
 			b.WriteString(choice.Message.Content)
 		}
+		if choice.FinishReason == "length" {
+			truncated = true
+		}
+	}
+	if truncated {
+		return b.String(), fmt.Errorf("模型输出被 max_tokens 上限截断，本批字幕不完整，请重试或改用输出更长的模型")
 	}
 	return b.String(), nil
 }

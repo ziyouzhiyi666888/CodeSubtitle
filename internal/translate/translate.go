@@ -24,10 +24,13 @@ type Batch struct {
 	Lines []string
 }
 
-// Result 是一批的翻译结果，Err 非空时 Subs 不可用。
+// Result 是一批的翻译结果。Err 非空时 Subs 不可用；
+// Full 表示模型对这批每一行都给出了有效行号（哪怕是空字幕），
+// 只有所有批次都 Full，才允许把整份结果写进缓存。
 type Result struct {
 	Batch Batch
 	Subs  []llm.SubLine
+	Full  bool
 	Err   error
 }
 
@@ -123,9 +126,9 @@ func runOne(ctx context.Context, cl *llm.Client, lang string, b Batch) Result {
 			backoff *= 2
 		}
 
-		subs, err := cl.Translate(ctx, lang, b.From, b.Lines)
+		subs, matched, err := cl.Translate(ctx, lang, b.From, b.Lines)
 		if err == nil {
-			return Result{Batch: b, Subs: subs}
+			return Result{Batch: b, Subs: subs, Full: matched >= len(b.Lines)}
 		}
 		lastErr = err
 
