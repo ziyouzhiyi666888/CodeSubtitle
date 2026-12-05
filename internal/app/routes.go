@@ -421,8 +421,9 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 
 	sess, ok := s.sessions.get(q.Get("pid"))
 	if !ok {
-		send("fail", map[string]interface{}{"from": 0, "to": 0, "message": "会话已过期，请重新导入文件"})
-		send("done", map[string]interface{}{"cached": false, "saved": false})
+		// 不发 fail（from/to 都是 0 的失败提示只会让人以为能重试），
+		// 单独给 expired，前端据此清掉 pid 并提示重新导入。
+		send("done", map[string]interface{}{"cached": false, "saved": false, "expired": true})
 		return
 	}
 	fe, ok := sess.File(q.Get("path"))

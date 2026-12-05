@@ -141,7 +141,7 @@ func (sm *sessionManager) trim(max int) int {
 	for _, s := range sm.m {
 		old = append(old, s)
 	}
-	sort.Slice(old, func(i, j int) bool { return old[i].Created.Before(old[j].Created) })
+	sort.Slice(old, func(i, j int) bool { return old[i].usedAt().Before(old[j].usedAt()) })
 
 	n := len(old) - max
 	for i := 0; i < n; i++ {

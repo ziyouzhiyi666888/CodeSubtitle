@@ -1,3 +1,6 @@
+/* hidden 属性要压过组件自己的 display:flex（.modal / .progress），否则弹窗关不掉 */
+[hidden] { display: none !important; }
+
 :root {
   --bg: #f5f6fa;
   --panel: #ffffff;

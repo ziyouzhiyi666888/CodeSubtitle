@@ -9,7 +9,6 @@
     path: null,
     lang: 'text',
     lines: [],
-    subs: [],
     rowIndex: {},
     openSeq: 0,
     failCount: 0,
@@ -207,7 +206,8 @@
 
     $('empty').hidden = true;
     $('code').hidden = false;
-    $('btnRetry').hidden = false;
+    // 加载期间不能给「重新翻译」：此时 state.path 还是上一个文件，点一下会白烧一次。
+    $('btnRetry').hidden = true;
     $('code').innerHTML = '<div class="tree-empty">读取中…</div>';
 
     try {
@@ -221,8 +221,12 @@
       // 再按旧 state.path 重译只会把字幕写进已经不在页面上的行。
       state.path = null;
       state.lines = [];
-      state.subs = [];
       state.rowIndex = {};
+      state.total = 0;
+      state.done = 0;
+      state.failCount = 0;
+      state.partialLines = 0;
+      hideProgress();
       $('btnRetry').hidden = true;
       $('code').innerHTML = '<div class="tree-empty">打开失败：' + esc(e.message) + '</div>';
       if (/过期|expired/i.test(e.message)) {
@@ -235,7 +239,6 @@
   function renderFile(res) {
     state.lines = res.code || [];
     state.lang = res.language || 'text';
-    state.subs = new Array(state.lines.length).fill(null);
     state.rowIndex = {};
     state.total = 0;
     state.done = 0;
@@ -251,6 +254,7 @@
     code.innerHTML = '';
     code.appendChild(frag);
     code.scrollTop = 0;
+    $('btnRetry').hidden = false;
 
     if (res.cached && res.subs && res.subs.length === state.lines.length) {
       res.subs.forEach(applySub);
@@ -276,7 +280,6 @@
     if (!s || typeof s.line !== 'number') return;
     var row = state.rowIndex[s.line];
     if (!row) return;
-    state.subs[s.line - 1] = s;
 
     var sl = row.lastElementChild;
     var risk = s.risk || 'none';
@@ -359,6 +362,23 @@
       if (state.es !== es) return;
       var d = JSON.parse(e.data);
       closeES();
+      if (d.expired) {
+        // 会话被回收：留着旧 pid/path 只会让「重新翻译」一直打空气。
+        state.pid = null;
+        state.path = null;
+        state.lines = [];
+        state.rowIndex = {};
+        state.total = 0;
+        state.done = 0;
+        state.failCount = 0;
+        state.partialLines = 0;
+        hideProgress();
+        $('btnRetry').hidden = true;
+        renderTree([]);
+        if ($('fileCount')) $('fileCount').textContent = '';
+        showNotice('会话已过期', '内存里的项目快照已被回收，请重新拖入文件。');
+        return;
+      }
       var partial = d.missing || state.partialLines || 0;
       if (state.failCount > 0) {
         // 有批次失败就不能显示“翻译完成”：否则用户以为空白行本来就没有字幕。

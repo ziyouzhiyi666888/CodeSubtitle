@@ -22,7 +22,7 @@ import (
 )
 
 // Version 是当前版本号，/api/state 会带出去，方便确认拿到的是哪一版。
-const Version = "1.0.6"
+const Version = "1.0.7"
 
 // Server 是整个本地控制台：HTTP 服务 + 配置 + 缓存 + 会话。
 type Server struct {
