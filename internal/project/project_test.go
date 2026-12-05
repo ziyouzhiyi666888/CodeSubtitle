@@ -10,10 +10,10 @@ func TestCleanRelPathBlocksTraversal(t *testing.T) {
 		}
 	}
 	good := map[string]string{
-		"./src/main.go":   "src/main.go",
-		`src\win\a.bat`:   "src/win/a.bat",
-		"  demo.py  ":     "demo.py",
-		"a//b//c.js":      "a/b/c.js",
+		"./src/main.go": "src/main.go",
+		`src\win\a.bat`: "src/win/a.bat",
+		"  demo.py  ":   "demo.py",
+		"a//b//c.js":    "a/b/c.js",
 	}
 	for in, want := range good {
 		got, ok := CleanRelPath(in)
@@ -56,9 +56,9 @@ func TestLooksBinary(t *testing.T) {
 
 func TestBuildTreeNesting(t *testing.T) {
 	tree := BuildTree(map[string]int64{
-		"main.go":          10,
-		"src/app.go":       20,
-		"src/web/page.js":  30,
+		"main.go":         10,
+		"src/app.go":      20,
+		"src/web/page.js": 30,
 	})
 	if len(tree) != 2 {
 		t.Fatalf("根节点应为 2 个（main.go + src），实际 %d", len(tree))

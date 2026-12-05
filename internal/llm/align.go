@@ -30,11 +30,16 @@ func Parse(raw string, from, count int) ([]SubLine, int, error) {
 	}
 
 	byLine := make(map[int]SubLine, count)
-	minLn := -1
+	minLn, maxLn := -1, -1
 	for _, o := range objs {
 		ln := toInt(o.Line)
-		if ln >= 0 && (minLn < 0 || ln < minLn) {
-			minLn = ln
+		if ln >= 0 {
+			if minLn < 0 || ln < minLn {
+				minLn = ln
+			}
+			if ln > maxLn {
+				maxLn = ln
+			}
 		}
 		if ln < from || ln >= from+count {
 			continue // 越界行号直接丢弃，绝不污染别的行
@@ -51,9 +56,10 @@ func Parse(raw string, from, count int) ([]SubLine, int, error) {
 		byLine[ln] = s
 	}
 
-	// 0 起编号：模型从 from-1 开始，整批会整体前移一行。这种错位必须当失败处理。
-	if minLn >= 0 && minLn == from-1 {
-		return nil, 0, fmt.Errorf("模型从第 %d 行开始编号（本批应从第 %d 行起），疑似 0 起编号，整批会错位，作废重试", minLn, from)
+	// 0 起编号：整批从 from-1 开始、到 from+count-2 结束、且恰好少一行。
+	// 三个条件同时成立才算，避免「多回了一条 from-1 的上边界行」被误杀。
+	if minLn == from-1 && maxLn == from+count-2 && len(byLine) == count-1 {
+		return nil, 0, fmt.Errorf("模型从第 %d 行开始编号（本批应从第 %d 行起），整批会错位，作废重试", minLn, from)
 	}
 
 	// 一行都没落进来：模型编号方式错了（常见是相对编号）。

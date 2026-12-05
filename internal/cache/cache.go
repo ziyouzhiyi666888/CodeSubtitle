@@ -18,12 +18,12 @@ const DirName = ".codesubtitle_cache"
 // entry 是磁盘上的缓存结构。保留 model 与 prompt_version 便于事后排查，
 // 真正的有效性判断靠 key 本身。
 type entry struct {
-	Key         string        `json:"key"`
-	Model       string        `json:"model"`
-	PromptVer   string        `json:"prompt_version"`
-	Path        string        `json:"path"`
-	CreatedAt   time.Time     `json:"created_at"`
-	Lines       []llm.SubLine `json:"lines"`
+	Key       string        `json:"key"`
+	Model     string        `json:"model"`
+	PromptVer string        `json:"prompt_version"`
+	Path      string        `json:"path"`
+	CreatedAt time.Time     `json:"created_at"`
+	Lines     []llm.SubLine `json:"lines"`
 }
 
 // Cache 是本地哈希缓存。文件内容没变，就不会再花一分钱 Token。

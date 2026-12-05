@@ -30,6 +30,9 @@ func TestKeyChangesWithContentAndModel(t *testing.T) {
 	if k1 != k6 {
 		t.Error("结尾斜杠不应造成两份缓存")
 	}
+	if k1 == c.Key("deepseek-chat", "https://api.deepseek.com", "python", "package main") {
+		t.Error("换语言必须换 key，否则同一份内容会用错语言的提示词结果")
+	}
 }
 
 func TestSaveLoadRoundTrip(t *testing.T) {
@@ -79,4 +82,3 @@ func TestLoadMissingKey(t *testing.T) {
 		t.Fatal("不存在的缓存不应命中")
 	}
 }
-

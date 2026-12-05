@@ -483,12 +483,19 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 		translate.Apply(full, res.Subs)
 		send("batch", map[string]interface{}{
 			"from": res.Batch.From, "to": res.Batch.To, "lines": res.Subs,
+			// partial 为真表示这批没对齐完，前端要标出来，别当成正常字幕铺。
+			"partial": !res.Full,
 		})
 	})
 
 	if allOK && allFull && r.Context().Err() == nil {
 		if err := s.cache.Save(key, st.Model, fe.Path, full); err == nil {
 			send("done", map[string]interface{}{"cached": false, "saved": true, "missing": 0})
+			return
+		} else {
+			send("done", map[string]interface{}{
+				"cached": false, "saved": false, "missing": 0, "cache_error": err.Error(),
+			})
 			return
 		}
 	}

@@ -315,6 +315,13 @@
       if (state.es !== es) return;
       var d = JSON.parse(e.data);
       (d.lines || []).forEach(applySub);
+      if (d.partial) {
+        // 这批行号没对全：整批灰显提示「可能错位」，不要让用户当成正常字幕读。
+        for (var ln = d.from; ln <= d.to; ln++) {
+          var r = state.rowIndex[ln];
+          if (r) r.classList.add('partial');
+        }
+      }
       state.done++;
       setProgress(state.done, state.total, state.failCount);
     });
@@ -352,7 +359,9 @@
       } else {
         setProgress(state.total, state.total, 0);
       }
-      setTimeout(hideProgress, partial > 0 && state.failCount === 0 ? 6000 : 1400);
+      // 计时器要认身份：旧一次翻译的计时器不能把新一次的进度条收走。
+      setTimeout(function () { if (state.es === null) hideProgress(); }, partial > 0 && state.failCount === 0 ? 6000 : 1400);
+      if (d.cache_error) toast('字幕已显示，但缓存写入失败，下次打开会重新翻译');
       if (d.cached) toast('已命中本地缓存，0 消耗');
     });
 

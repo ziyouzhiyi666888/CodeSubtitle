@@ -305,3 +305,7 @@ body.cc-off .row.risk-danger { background: transparent; }
 .cd .cm { color: #9aa6b2; font-style: italic; }
 .cd .nu { color: #b45309; }
 
+
+/* 行号没对齐的批次：整批淡黄底，提示可能错位 */
+.row.partial { background: rgba(245, 158, 11, .10); }
+.row.partial .sl { opacity: .82; }

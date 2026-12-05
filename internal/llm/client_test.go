@@ -187,6 +187,32 @@ func TestPingToleratesTruncatedReply(t *testing.T) {
 	}
 }
 
+// 回归：模型多回了一条 from-1 的上边界行，但 from..from+count-1 全覆盖，
+// 这是正常结果，不能被 0 起判定误杀。
+func TestParseAcceptsExtraBoundaryLine(t *testing.T) {
+	raw := `[{"line":60,"zh":"上一行"},{"line":61,"zh":"甲"},{"line":62,"zh":"乙"}]`
+	subs, matched, err := Parse(raw, 61, 2)
+	if err != nil {
+		t.Fatalf("多回一条上边界行不应报错: %v", err)
+	}
+	if matched != 2 || subs[0].ZH != "甲" || subs[1].ZH != "乙" {
+		t.Fatalf("对齐结果不对: matched=%d %+v", matched, subs)
+	}
+}
+
+// 非流式响应被截断时（strict=true），Translate 必须当失败。
+func TestTranslateRejectsTruncatedWhole(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"[{\"line\":1"},"finish_reason":"length"}]}`)
+	}))
+	defer srv.Close()
+
+	if _, _, err := New(srv.URL, "k", "m").Translate(context.Background(), "go", 1, []string{"x"}); err == nil {
+		t.Fatal("非流式截断应报错")
+	}
+}
+
 func TestEndpointJoin(t *testing.T) {
 	cases := map[string]string{
 		"https://api.deepseek.com":                          "https://api.deepseek.com/chat/completions",

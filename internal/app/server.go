@@ -22,7 +22,7 @@ import (
 )
 
 // Version 会显示在界面上，方便用户确认拿到的是哪一版。
-const Version = "1.0.2"
+const Version = "1.0.3"
 
 // Server 是整个本地控制台：HTTP 服务 + 配置 + 缓存 + 会话。
 type Server struct {
@@ -141,7 +141,8 @@ func (s *Server) sweep() {
 	}
 }
 
-func (s *Server) routes(mux *http.ServeMux) {	sub, err := fs.Sub(web.Files, "static")
+func (s *Server) routes(mux *http.ServeMux) {
+	sub, err := fs.Sub(web.Files, "static")
 	if err != nil {
 		panic(err)
 	}

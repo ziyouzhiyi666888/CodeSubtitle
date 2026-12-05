@@ -196,7 +196,7 @@ func NormalizeKey(k string) string {
 	// 只在等号左边是合法环境变量名（字母数字下划线）时才剥前缀，
 	// 免得把 base64/JWT 风格密钥自带的 = 当成赋值号截断。
 	if i := strings.IndexByte(k, '='); i > 0 && i <= 32 && isEnvName(k[:i]) {
-		rest := strings.TrimSpace(k[i+1:])
+		rest := strings.Trim(strings.TrimSpace(k[i+1:]), `"'`)
 		// 值必须以字母或数字开头：base64/JWT 风格的密钥常带 ==、+/ 等填充字符，
 		// 一旦把这种 = 当赋值号剥掉，密钥就被截断了。
 		if len(rest) >= 8 && isKeyStart(rest[0]) {
