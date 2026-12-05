@@ -236,6 +236,7 @@
         $('code').hidden = true;
         $('empty').hidden = false;
         renderTree([]);
+        if ($('fileCount')) $('fileCount').textContent = '';
         showNotice('会话已过期', '内存里的项目快照已被回收，请重新拖入文件。');
         return;
       }
