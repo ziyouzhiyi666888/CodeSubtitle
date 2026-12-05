@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeSubtitle · 双语代码阅读器</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">CS</span>
+    <span class="name">CodeSubtitle</span>
+    <span class="sub">双语代码阅读器</span>
+  </div>
+
+  <div class="progress" id="progress" hidden>
+    <div class="track"><div class="bar" id="bar"></div></div>
+    <span class="ptext" id="ptext"></span>
+  </div>
+
+  <div class="actions">
+    <button id="btnCC" class="chip on" title="切换双语字幕">CC 双语字幕：开启</button>
+    <button id="btnRisk" class="chip" title="只显示高危/敏感行">仅看高危/敏感</button>
+    <button id="btnRetry" class="chip ghost" hidden title="忽略缓存，重新翻译">重新翻译</button>
+    <button id="btnKey" class="btn primary">🔑 API 密钥设置</button>
+  </div>
+</header>
+
+<main>
+  <aside class="sidebar" id="sidebar">
+    <div class="side-head">
+      <span>项目文件</span>
+      <span class="count" id="fileCount"></span>
+    </div>
+    <div class="tree" id="tree">
+      <div class="tree-empty">还没有导入文件</div>
+    </div>
+    <div class="side-foot">
+      <button id="btnPickFile" class="btn small">选择文件</button>
+      <button id="btnPickDir" class="btn small">选择文件夹</button>
+    </div>
+  </aside>
+
+  <section class="viewer" id="viewer">
+    <div class="empty" id="empty">
+      <div class="empty-icon">⌨️</div>
+      <h2>把代码拖进来，剩下的交给我</h2>
+      <p>支持单个代码文件，也支持整个项目文件夹。只读打开，绝不改动你的原文件。</p>
+      <div class="empty-cols">
+        <div><b>双语字幕</b><span>代码下面跟一行大白话中文，像看电影字幕</span></div>
+        <div><b>老板视角审计</b><span>删库、删文件、扣款这类行标红，一眼看见</span></div>
+        <div><b>秒开省钱</b><span>同一份代码只翻一次，缓存命中不烧 Token</span></div>
+      </div>
+    </div>
+    <div class="code" id="code" hidden></div>
+  </section>
+</main>
+
+<div class="dropzone" id="dropzone">
+  <div class="dz-inner">松手即可导入</div>
+</div>
+
+<div class="overlay" id="overlay" hidden></div>
+
+<!-- API 密钥设置 -->
+<div class="modal" id="modalKey" hidden>
+  <div class="modal-head">
+    <h3>🔑 API 密钥设置</h3>
+    <button class="icon-btn" data-close="modalKey">✕</button>
+  </div>
+  <div class="modal-body">
+    <label class="field">
+      <span>服务商</span>
+      <select id="fProvider"></select>
+    </label>
+
+    <label class="field">
+      <span>接口地址</span>
+      <input id="fBase" type="text" spellcheck="false" placeholder="https://api.deepseek.com">
+    </label>
+
+    <label class="field">
+      <span>模型 <button class="link" id="btnModels" type="button">↻ 刷新可用模型</button></span>
+      <input id="fModel" type="text" list="modelList" spellcheck="false" placeholder="deepseek-chat">
+      <datalist id="modelList"></datalist>
+    </label>
+
+    <label class="field">
+      <span>API Key</span>
+      <div class="key-wrap">
+        <input id="fKey" type="password" spellcheck="false" placeholder="sk-...">
+        <button class="icon-btn" id="btnEye" type="button">👁</button>
+      </div>
+    </label>
+
+    <p class="hint" id="fHint"></p>
+    <div class="testline" id="testline"></div>
+  </div>
+  <div class="modal-foot">
+    <span class="foot-note">密钥只保存在本机，不会上传到任何服务器</span>
+    <div class="foot-btns">
+      <button class="btn" id="btnTest">测试连接</button>
+      <button class="btn primary" id="btnSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 通用提示 -->
+<div class="modal small" id="modalNotice" hidden>
+  <div class="modal-head">
+    <h3 id="noticeTitle">提示</h3>
+    <button class="icon-btn" data-close="modalNotice">✕</button>
+  </div>
+  <div class="modal-body"><p id="noticeBody"></p></div>
+  <div class="modal-foot end">
+    <button class="btn primary" id="btnNoticeOk">知道了</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<input type="file" id="filePicker" multiple hidden>
+<input type="file" id="dirPicker" webkitdirectory multiple hidden>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

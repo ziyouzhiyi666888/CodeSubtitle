@@ -1,0 +1,665 @@
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var enc = encodeURIComponent;
+
+  var state = {
+    pid: null,
+    path: null,
+    lang: 'text',
+    lines: [],
+    subs: [],
+    cc: true,
+    riskOnly: false,
+    total: 0,
+    done: 0,
+    es: null,
+    pendingEntries: null,
+    configured: false,
+    keyMasked: '',
+    providers: [],
+    settings: {}
+  };
+
+  /* ---------------- 基础工具 ---------------- */
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function api(url, opts) {
+    var res = await fetch(url, opts || {});
+    var data = {};
+    try { data = await res.json(); } catch (e) { data = {}; }
+    if (!res.ok) throw new Error(data.error || ('请求失败 ' + res.status));
+    return data;
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var el = $('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 3200);
+  }
+
+  function showNotice(title, body) {
+    $('noticeTitle').textContent = title;
+    $('noticeBody').textContent = body;
+    openModal('modalNotice');
+  }
+
+  /* ---------------- 语法高亮 ---------------- */
+
+  var KEYWORDS = {
+    go: 'package|import|func|return|var|const|type|struct|interface|map|chan|go|defer|select|case|switch|default|if|else|for|range|break|continue|fallthrough|goto|nil|true|false|iota|string|int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|byte|rune|float32|float64|bool|error|make|new|append|cap|len|panic|recover',
+    python: 'def|class|return|if|elif|else|for|while|in|not|and|or|import|from|as|with|try|except|finally|raise|pass|break|continue|lambda|yield|global|nonlocal|assert|del|None|True|False|self|async|await',
+    javascript: 'function|return|if|else|for|while|do|switch|case|default|break|continue|var|let|const|new|this|typeof|instanceof|in|of|try|catch|finally|throw|class|extends|super|import|export|from|as|async|await|yield|delete|void|null|undefined|true|false',
+    typescript: 'function|return|if|else|for|while|do|switch|case|default|break|continue|var|let|const|new|this|typeof|instanceof|in|of|try|catch|finally|throw|class|extends|implements|interface|type|enum|namespace|public|private|protected|readonly|import|export|from|as|async|await|yield|null|undefined|true|false|string|number|boolean|any|void',
+    java: 'public|private|protected|class|interface|extends|implements|static|final|void|new|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|throws|import|package|this|super|null|true|false|int|long|double|float|boolean|char|byte|short|String|abstract|synchronized',
+    c: 'int|char|float|double|void|long|short|unsigned|signed|struct|union|enum|typedef|static|const|extern|return|if|else|for|while|do|switch|case|default|break|continue|goto|sizeof|include|define|ifdef|ifndef|endif',
+    cpp: 'int|char|float|double|void|long|short|unsigned|signed|struct|class|union|enum|typedef|template|typename|namespace|using|public|private|protected|virtual|override|static|const|constexpr|return|if|else|for|while|do|switch|case|default|break|continue|new|delete|try|catch|throw|nullptr|true|false|auto|this|sizeof|include',
+    bash: 'if|then|else|elif|fi|for|while|do|done|case|esac|function|return|local|export|echo|cd|source|exit|read|set|unset',
+    bat: 'if|else|for|in|do|call|set|echo|goto|exit|start|cd|copy|del|rd|md|shift|pause',
+    sql: 'select|from|where|insert|into|values|update|set|delete|create|table|drop|alter|join|left|right|inner|outer|on|group|by|order|having|limit|offset|as|and|or|not|null|primary|key|foreign|references|index|distinct|union|count|sum|avg',
+    php: 'function|return|if|else|elseif|for|foreach|while|do|switch|case|default|break|continue|class|new|public|private|protected|static|const|echo|print|include|require|try|catch|throw|null|true|false|array',
+    rust: 'fn|let|mut|const|static|struct|enum|impl|trait|pub|use|mod|match|if|else|for|while|loop|return|break|continue|ref|self|Self|as|in|where|unsafe|async|await|Some|None|Ok|Err|true|false',
+    csharp: 'public|private|protected|internal|class|interface|struct|enum|namespace|using|static|readonly|const|void|int|string|bool|double|float|var|new|return|if|else|for|foreach|while|switch|case|break|continue|try|catch|finally|throw|null|true|false|this|base',
+    kotlin: 'fun|val|var|class|object|interface|if|else|for|while|do|when|return|break|continue|try|catch|finally|throw|package|import|private|public|internal|protected|override|open|data|null|true|false|this|it',
+    swift: 'func|let|var|class|struct|enum|protocol|extension|if|else|guard|for|while|repeat|switch|case|default|return|break|continue|do|catch|throw|try|import|public|private|internal|static|self|Self|nil|true|false',
+    lua: 'function|local|return|if|then|else|elseif|end|for|while|do|repeat|until|break|in|nil|true|false'
+  };
+
+  var hashLang = ['python', 'bash', 'yaml', 'toml', 'ini'];
+  var reCache = {};
+
+  function reFor(lang) {
+    if (Object.prototype.hasOwnProperty.call(reCache, lang)) return reCache[lang];
+    var kw = KEYWORDS[lang] || '';
+    var parts = [];
+
+    if (lang === 'bat') {
+      parts.push('(?<c>\\bREM\\s[^\\n]*)');
+    } else if (hashLang.indexOf(lang) >= 0) {
+      parts.push('(?<c>#[^\\n]*)');
+    } else {
+      parts.push('(?<c>\\/\\/[^\\n]*)');
+    }
+    if (hashLang.indexOf(lang) < 0 && lang !== 'bat' && lang !== 'json') {
+      parts.push('(?<bc>\\/\\*[\\s\\S]*?\\*\\/)');
+    }
+    parts.push('(?<s>"(?:\\\\.|[^"\\\\\\n])*")');
+    parts.push('(?<s2>\'(?:\\\\.|[^\'\\\\\\n])*\')');
+    if (lang === 'javascript' || lang === 'typescript' || lang === 'go' || lang === 'vue') {
+      parts.push('(?<s3>`(?:\\\\.|[^`\\\\])*`)');
+    }
+    parts.push('(?<n>\\b\\d(?:[\\d_.]*\\d)?\\b)');
+    if (kw) parts.push('(?<k>\\b(?:' + kw + ')\\b)');
+
+    var re = new RegExp(parts.join('|'), 'g');
+    reCache[lang] = re;
+    return re;
+  }
+
+  function highlight(code, lang) {
+    var re = reFor(lang);
+    re.lastIndex = 0;
+    var out = '';
+    var last = 0;
+    var m;
+    while ((m = re.exec(code)) !== null) {
+      if (m[0] === '') { re.lastIndex++; continue; }
+      if (m.index > last) out += esc(code.slice(last, m.index));
+      var g = m.groups || {};
+      var cls = '';
+      if (g.c || g.bc) cls = 'cm';
+      else if (g.s || g.s2 || g.s3) cls = 'st';
+      else if (g.n) cls = 'nu';
+      else if (g.k) cls = 'kw';
+      out += cls ? '<span class="' + cls + '">' + esc(m[0]) + '</span>' : esc(m[0]);
+      last = m.index + m[0].length;
+    }
+    if (last < code.length) out += esc(code.slice(last));
+    return out || '&nbsp;';
+  }
+
+  /* ---------------- 文件树 ---------------- */
+
+  function fileIcon(name) {
+    var ext = (name.split('.').pop() || '').toLowerCase();
+    var map = {
+      go: '🟦', py: '🐍', js: '🟨', ts: '🔷', jsx: '🟨', tsx: '🔷',
+      java: '☕', c: '🔧', cpp: '🔧', h: '🔧', sh: '📜', bat: '📜',
+      json: '🧾', yml: '🧾', yaml: '🧾', md: '📝', sql: '🗄️',
+      html: '🌐', css: '🎨', vue: '💚', rs: '🦀'
+    };
+    return map[ext] || '📄';
+  }
+
+  function renderTree(nodes) {
+    var root = $('tree');
+    root.innerHTML = '';
+    if (!nodes || !nodes.length) {
+      root.innerHTML = '<div class="tree-empty">没有可显示的文件</div>';
+      return;
+    }
+    var ul = document.createElement('ul');
+    nodes.forEach(function (n) { ul.appendChild(treeItem(n)); });
+    root.appendChild(ul);
+  }
+
+  function treeItem(node) {
+    var li = document.createElement('li');
+    if (node.dir) {
+      var head = document.createElement('div');
+      head.className = 'node dir';
+      head.innerHTML = '<span class="caret">▸</span><span class="ico">📁</span>' + esc(node.name);
+      var child = document.createElement('ul');
+      child.hidden = true;
+      (node.children || []).forEach(function (c) { child.appendChild(treeItem(c)); });
+      head.addEventListener('click', function () {
+        child.hidden = !child.hidden;
+        head.classList.toggle('open', !child.hidden);
+      });
+      li.appendChild(head);
+      li.appendChild(child);
+    } else {
+      var f = document.createElement('div');
+      f.className = 'node file';
+      f.title = node.path;
+      f.innerHTML = '<span class="ico">' + fileIcon(node.name) + '</span>' + esc(node.name);
+      f.addEventListener('click', function () { openFile(node.path, f); });
+      li.appendChild(f);
+    }
+    return li;
+  }
+
+  /* ---------------- 打开与渲染 ---------------- */
+
+  function closeES() {
+    if (state.es) {
+      state.es.close();
+      state.es = null;
+    }
+  }
+
+  async function openFile(p, el) {
+    if (!state.pid) return;
+    closeES();
+    var nodes = document.querySelectorAll('.node.file');
+    for (var i = 0; i < nodes.length; i++) nodes[i].classList.remove('active');
+    if (el) el.classList.add('active');
+
+    state.path = p;
+    $('empty').hidden = true;
+    $('code').hidden = false;
+    $('btnRetry').hidden = false;
+    $('code').innerHTML = '<div class="tree-empty">读取中…</div>';
+
+    try {
+      var res = await api('/api/file?pid=' + enc(state.pid) + '&path=' + enc(p));
+      renderFile(res);
+    } catch (e) {
+      toast('打开失败：' + e.message);
+    }
+  }
+
+  function renderFile(res) {
+    state.lines = res.code || [];
+    state.lang = res.language || 'text';
+    state.subs = new Array(state.lines.length).fill(null);
+    state.total = 0;
+    state.done = 0;
+
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < state.lines.length; i++) {
+      frag.appendChild(rowEl(i + 1, state.lines[i]));
+    }
+    var code = $('code');
+    code.innerHTML = '';
+    code.appendChild(frag);
+    code.scrollTop = 0;
+
+    if (res.cached && res.subs && res.subs.length === state.lines.length) {
+      res.subs.forEach(applySub);
+      hideProgress();
+      toast('已命中本地缓存，0 消耗');
+      return;
+    }
+    startTranslate(false);
+  }
+
+  function rowEl(n, text) {
+    var row = document.createElement('div');
+    row.className = 'row';
+    row.setAttribute('data-line', String(n));
+    row.innerHTML =
+      '<div class="cl"><span class="ln">' + n + '</span>' +
+      '<span class="cd">' + highlight(text, state.lang) + '</span></div>' +
+      '<div class="sl"></div>';
+    return row;
+  }
+
+  function applySub(s) {
+    if (!s || typeof s.line !== 'number') return;
+    var row = $('code').querySelector('.row[data-line="' + s.line + '"]');
+    if (!row) return;
+    state.subs[s.line - 1] = s;
+
+    var sl = row.querySelector('.sl');
+    var risk = s.risk || 'none';
+    row.classList.toggle('risk-danger', risk === 'danger');
+    row.classList.toggle('risk-warn', risk === 'warn');
+
+    var zh = s.zh || '';
+    var reason = s.risk_reason || '';
+    if (!zh && risk === 'none') {
+      row.classList.remove('has-sub');
+      sl.innerHTML = '';
+      return;
+    }
+    row.classList.add('has-sub');
+
+    var html = '';
+    if (risk === 'danger') html += '<span class="tag danger">⚠️ 高危操作</span>';
+    else if (risk === 'warn') html += '<span class="tag warn">⚡ 注意</span>';
+    if (zh) html += '<span class="zh">' + esc(zh) + '</span>';
+    if (reason) html += '<span class="reason">' + esc(reason) + '</span>';
+    sl.innerHTML = html;
+  }
+
+  /* ---------------- 翻译流 ---------------- */
+
+  function startTranslate(force) {
+    closeES();
+    if (!state.pid || !state.path) return;
+
+    var url = '/api/translate?pid=' + enc(state.pid) + '&path=' + enc(state.path) + (force ? '&force=1' : '');
+    var es = new EventSource(url);
+    state.es = es;
+    setProgress(0, 1);
+
+    es.addEventListener('meta', function (e) {
+      var d = JSON.parse(e.data);
+      state.total = d.batches || 1;
+      state.done = 0;
+      setProgress(0, state.total);
+    });
+
+    es.addEventListener('batch', function (e) {
+      var d = JSON.parse(e.data);
+      (d.lines || []).forEach(applySub);
+      state.done++;
+      setProgress(state.done, state.total);
+    });
+
+    es.addEventListener('fail', function (e) {
+      var d = JSON.parse(e.data);
+      toast('第 ' + d.from + '–' + d.to + ' 行翻译失败：' + d.message);
+    });
+
+    es.addEventListener('done', function (e) {
+      var d = JSON.parse(e.data);
+      closeES();
+      setProgress(state.total, state.total);
+      setTimeout(hideProgress, 1400);
+      if (d.cached) toast('已命中本地缓存，0 消耗');
+    });
+
+    es.onerror = function () {
+      if (state.es !== es) return;
+      closeES();
+      hideProgress();
+      toast('翻译连接中断，可点“重新翻译”重试');
+    };
+  }
+
+  function setProgress(done, total) {
+    var box = $('progress');
+    box.hidden = false;
+    var pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
+    $('bar').style.width = pct + '%';
+    $('ptext').textContent = done >= total && total > 0
+      ? '翻译完成 ' + total + '/' + total
+      : '翻译中 ' + done + '/' + total + ' 批';
+  }
+
+  function hideProgress() {
+    $('progress').hidden = true;
+    $('bar').style.width = '0%';
+  }
+
+  /* ---------------- 导入 ---------------- */
+
+  var SKIP_DIRS = ['.git', '.svn', 'node_modules', '__pycache__', 'dist', 'build', 'target', 'vendor', '.idea', '.vscode', 'venv', '.venv'];
+
+  function walkEntry(entry, prefix, out) {
+    return new Promise(function (resolve) {
+      if (!entry) return resolve();
+      if (entry.isFile) {
+        entry.file(function (f) { out.push({ path: prefix + entry.name, file: f }); resolve(); }, function () { resolve(); });
+        return;
+      }
+      if (entry.isDirectory) {
+        if (SKIP_DIRS.indexOf(entry.name) >= 0) return resolve();
+        var reader = entry.createReader();
+        var all = [];
+        var readBatch = function () {
+          reader.readEntries(function (ents) {
+            if (!ents.length) {
+              var i = 0;
+              var next = function () {
+                if (i >= all.length) return resolve();
+                walkEntry(all[i++], prefix + entry.name + '/', out).then(next, next);
+              };
+              return next();
+            }
+            all = all.concat(Array.prototype.slice.call(ents));
+            readBatch();
+          }, function () { resolve(); });
+        };
+        readBatch();
+        return;
+      }
+      resolve();
+    });
+  }
+
+  async function filesFromDrop(dt) {
+    var out = [];
+    var items = dt.items;
+    if (items && items.length && items[0].webkitGetAsEntry) {
+      var entries = [];
+      for (var i = 0; i < items.length; i++) {
+        var en = items[i].webkitGetAsEntry && items[i].webkitGetAsEntry();
+        if (en) entries.push(en);
+      }
+      for (var j = 0; j < entries.length; j++) {
+        await walkEntry(entries[j], '', out);
+      }
+      return out;
+    }
+    var files = dt.files;
+    for (var k = 0; k < files.length; k++) {
+      out.push({ path: files[k].name, file: files[k] });
+    }
+    return out;
+  }
+
+  async function upload(entries) {
+    if (!entries || !entries.length) return;
+    if (!state.configured) {
+      state.pendingEntries = entries;
+      openModal('modalKey');
+      toast('请先填写 API 密钥，填完会自动继续翻译');
+      return;
+    }
+
+    var fd = new FormData();
+    entries.forEach(function (e) {
+      fd.append('file', e.file, encodeURIComponent(e.path));
+    });
+
+    toast('正在导入 ' + entries.length + ' 个文件…');
+    try {
+      var res = await api('/api/upload', { method: 'POST', body: fd });
+      state.pid = res.pid;
+      renderTree(res.tree || []);
+      $('fileCount').textContent = res.file_count + ' 个文件';
+      if (!res.file_count) {
+        showNotice('没有可读文件', '已自动过滤 .git、node_modules、二进制文件与超大文件，请换一个代码目录试试。');
+        return;
+      }
+      toast('已导入 ' + res.file_count + ' 个文件' + (res.skipped ? '，跳过 ' + res.skipped + ' 个' : ''));
+      if (res.first_path) openFile(res.first_path);
+    } catch (e) {
+      showNotice('导入失败', e.message);
+    }
+  }
+
+  /* ---------------- 设置面板 ---------------- */
+
+  var dragDepth = 0;
+
+  function openModal(id) {
+    $('overlay').hidden = false;
+    $(id).hidden = false;
+  }
+
+  function closeModal(id) {
+    $(id).hidden = true;
+    var anyOpen = ['modalKey', 'modalNotice'].some(function (k) { return !$(k).hidden; });
+    if (!anyOpen) $('overlay').hidden = true;
+  }
+
+  function fillProviderOptions() {
+    var sel = $('fProvider');
+    sel.innerHTML = '';
+    state.providers.forEach(function (p) {
+      var o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = p.name;
+      sel.appendChild(o);
+    });
+  }
+
+  function applyProvider(id) {
+    var p = state.providers.filter(function (x) { return x.id === id; })[0];
+    if (!p) return;
+    if (p.base_url) $('fBase').value = p.base_url;
+    $('fHint').textContent = p.hint || '';
+    var dl = $('modelList');
+    dl.innerHTML = '';
+    (p.models || []).forEach(function (m) {
+      var o = document.createElement('option');
+      o.value = m;
+      dl.appendChild(o);
+    });
+    if (p.models && p.models.length) $('fModel').value = p.models[0];
+  }
+
+  function formBody() {
+    return {
+      provider: $('fProvider').value,
+      base_url: $('fBase').value.trim(),
+      model: $('fModel').value.trim(),
+      api_key: $('fKey').value.trim()
+    };
+  }
+
+  async function boot() {
+    try {
+      var st = await api('/api/state');
+      state.providers = st.providers || [];
+      state.settings = st.settings || {};
+      state.configured = !!st.configured;
+      state.keyMasked = state.settings.key_masked || '';
+
+      fillProviderOptions();
+      var pid = state.settings.provider || 'deepseek';
+      $('fProvider').value = pid;
+      applyProvider(pid);
+      if (state.settings.base_url) $('fBase').value = state.settings.base_url;
+      if (state.settings.model) $('fModel').value = state.settings.model;
+      if (state.keyMasked) $('fKey').placeholder = state.keyMasked + '（已保存，留空则不变）';
+    } catch (e) {
+      toast('初始化失败：' + e.message);
+    }
+  }
+
+  /* ---------------- 事件绑定 ---------------- */
+
+  function bind() {
+    $('btnKey').addEventListener('click', function () { openModal('modalKey'); });
+    document.querySelectorAll('[data-close]').forEach(function (b) {
+      b.addEventListener('click', function () { closeModal(b.getAttribute('data-close')); });
+    });
+    $('overlay').addEventListener('click', function () {
+      closeModal('modalKey');
+      closeModal('modalNotice');
+    });
+    $('btnNoticeOk').addEventListener('click', function () { closeModal('modalNotice'); });
+
+    $('fProvider').addEventListener('change', function () { applyProvider(this.value); });
+
+    $('btnEye').addEventListener('click', function () {
+      var k = $('fKey');
+      k.type = k.type === 'password' ? 'text' : 'password';
+    });
+
+    $('btnTest').addEventListener('click', async function () {
+      var line = $('testline');
+      var btn = $('btnTest');
+      line.className = 'testline pending';
+      line.textContent = '正在连接…';
+      btn.disabled = true;
+      try {
+        var r = await api('/api/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(formBody())
+        });
+        if (r.ok) {
+          line.className = 'testline ok';
+          line.textContent = '● 连接成功 · 延迟 ' + r.latency_ms + 'ms · 模型 ' + r.model;
+        } else {
+          line.className = 'testline bad';
+          line.textContent = '● ' + r.message;
+        }
+      } catch (e) {
+        line.className = 'testline bad';
+        line.textContent = '● ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('btnModels').addEventListener('click', async function () {
+      var line = $('testline');
+      line.className = 'testline pending';
+      line.textContent = '正在拉取模型列表…';
+      try {
+        var r = await api('/api/models', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(formBody())
+        });
+        var dl = $('modelList');
+        dl.innerHTML = '';
+        (r.models || []).forEach(function (m) {
+          var o = document.createElement('option');
+          o.value = m;
+          dl.appendChild(o);
+        });
+        line.className = 'testline ok';
+        line.textContent = '● 拉到 ' + (r.models || []).length + ' 个模型，点模型输入框可下拉选择';
+      } catch (e) {
+        line.className = 'testline bad';
+        line.textContent = '● 拉取失败（可直接手动输入模型名）：' + e.message;
+      }
+    });
+
+    $('btnSave').addEventListener('click', async function () {
+      var body = formBody();
+      if (!body.api_key && !state.configured && !state.keyMasked) {
+        $('testline').className = 'testline bad';
+        $('testline').textContent = '● 请先填写 API Key';
+        $('fKey').focus();
+        return;
+      }
+      try {
+        await api('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        state.configured = true;
+        state.keyMasked = body.api_key ? '••••••••' : state.keyMasked;
+        closeModal('modalKey');
+        toast('已保存');
+        if (state.pendingEntries) {
+          var pending = state.pendingEntries;
+          state.pendingEntries = null;
+          upload(pending);
+        }
+      } catch (e) {
+        $('testline').className = 'testline bad';
+        $('testline').textContent = '● 保存失败：' + e.message;
+      }
+    });
+
+    $('btnCC').addEventListener('click', function () {
+      state.cc = !state.cc;
+      document.body.classList.toggle('cc-off', !state.cc);
+      this.classList.toggle('on', state.cc);
+      this.textContent = 'CC 双语字幕：' + (state.cc ? '开启' : '隐藏');
+    });
+
+    $('btnRisk').addEventListener('click', function () {
+      state.riskOnly = !state.riskOnly;
+      this.classList.toggle('on', state.riskOnly);
+      $('viewer').classList.toggle('risk-only', state.riskOnly);
+      if (state.riskOnly) {
+        var hit = $('code').querySelectorAll('.row.risk-danger, .row.risk-warn').length;
+        toast(hit ? '当前文件有 ' + hit + ' 处风险行' : '当前文件没有发现风险行');
+      }
+    });
+
+    $('btnRetry').addEventListener('click', function () {
+      if (!state.path) return;
+      startTranslate(true);
+    });
+
+    $('btnPickFile').addEventListener('click', function () { $('filePicker').click(); });
+    $('btnPickDir').addEventListener('click', function () { $('dirPicker').click(); });
+
+    $('filePicker').addEventListener('change', function () {
+      var out = [];
+      for (var i = 0; i < this.files.length; i++) {
+        out.push({ path: this.files[i].name, file: this.files[i] });
+      }
+      upload(out);
+      this.value = '';
+    });
+
+    $('dirPicker').addEventListener('change', function () {
+      var out = [];
+      for (var i = 0; i < this.files.length; i++) {
+        var f = this.files[i];
+        out.push({ path: f.webkitRelativePath || f.name, file: f });
+      }
+      upload(out);
+      this.value = '';
+    });
+
+    window.addEventListener('dragenter', function (e) {
+      e.preventDefault();
+      dragDepth++;
+      $('dropzone').classList.add('on');
+    });
+    window.addEventListener('dragover', function (e) { e.preventDefault(); });
+    window.addEventListener('dragleave', function (e) {
+      e.preventDefault();
+      dragDepth--;
+      if (dragDepth <= 0) { dragDepth = 0; $('dropzone').classList.remove('on'); }
+    });
+    window.addEventListener('drop', async function (e) {
+      e.preventDefault();
+      dragDepth = 0;
+      $('dropzone').classList.remove('on');
+      if (!e.dataTransfer) return;
+      var entries = await filesFromDrop(e.dataTransfer);
+      upload(entries);
+    });
+  }
+
+  bind();
+  boot();
+})();

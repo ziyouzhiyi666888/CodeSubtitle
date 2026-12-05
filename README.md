@@ -1,0 +1,94 @@
+# CodeSubtitle · 双语代码阅读器
+
+把代码变成「英文原文 + 中文大白话字幕」的双行对照阅读器，像看电影字幕一样读代码，
+同时把删库、删文件、扣款这类高危行标红，方便老板和甲方抽查。
+
+- 纯 Go 标准库，零第三方依赖
+- 单文件绿色 exe，双击即用，不弹黑框
+- 自带 API Key（BYOK），翻译费用直接付给模型厂商，本工具不经手任何算力
+- 本地哈希缓存，同一份代码只翻一次
+
+## 快速开始
+
+1. 双击 `CodeSubtitle.exe`
+2. 浏览器自动打开本地控制台（`http://127.0.0.1:<随机端口>`）
+3. 点右上角 `🔑 API 密钥设置`，选服务商、填 Key，点「测试连接」确认通畅，再「保存」
+4. 把代码文件或整个项目文件夹拖进页面
+5. 点左侧文件树里的任意文件，等字幕一行行刷出来
+
+## 支持的接口
+
+| 服务商 | 接口地址 | 推荐模型 |
+|---|---|---|
+| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
+| Qwen 国内站 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
+| Qwen 国际站 | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
+| 本地 Ollama | `http://localhost:11434/v1` | `qwen2.5-coder` |
+| 任意 OpenAI 兼容接口 | 手填 | 手填 |
+
+Qwen 必须用 `compatible-mode` 兼容地址，不要填 DashScope 原生接口。
+
+## 工作方式
+
+- **只读**：文件由浏览器上传后在内存中处理，程序没有任何写回原文件的代码路径。
+- **分批并发**：超过 80 行的文件按每 60 行切批，3 个协程并发请求，每完成一批即时推送渲染。
+- **行号对齐**：模型必须按 `[{"line":N,"zh":"...","risk":"none|warn|danger","risk_reason":"..."}]`
+  返回；后端再做越界丢弃、缺行补空、截断修复，保证字幕不会串行。
+- **缓存键**：`SHA256(文件内容 + 模型名 + 提示词版本)`，换模型或改提示词都会自动重译。
+
+## 文件位置
+
+| 内容 | 位置 |
+|---|---|
+| 配置（含 API Key） | `%LOCALAPPDATA%\CodeSubtitle\config.json`，不可写时回退到 exe 同级 |
+| 翻译缓存 | exe 同级 `.codesubtitle_cache\`，不可写时回退到 `%LOCALAPPDATA%\CodeSubtitle\cache\` |
+
+界面的 `/api/state` 会返回实际生效的缓存目录。
+
+## 自行编译
+
+需要 Go 1.20+：
+
+```bat
+build.bat
+```
+
+等价于：
+
+```bat
+set CGO_ENABLED=0
+go build -trimpath -ldflags "-s -w -H windowsgui" -o CodeSubtitle.exe .
+```
+
+`-H windowsgui` 是「不弹黑框」的关键；去掉它会带一个控制台窗口。
+
+## 开发与自测
+
+```bat
+go vet ./...
+go test ./...
+go run . -no-browser -port 8791
+```
+
+`-no-browser` 用于调试时不自动拉起浏览器。
+
+## 路由
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/` | 控制台页面 |
+| GET | `/api/state` | 是否已配置、实际缓存目录、服务商预设 |
+| POST | `/api/config` | 保存密钥与模型 |
+| POST | `/api/test` | 测试连接（发一个 1 token 的最小请求） |
+| POST | `/api/models` | 拉取该端点可用模型列表 |
+| POST | `/api/upload` | 导入文件（multipart） |
+| GET | `/api/file` | 读取某个文件内容（命中缓存时直接带字幕） |
+| GET | `/api/translate` | SSE 流式翻译，逐批推送 |
+| POST | `/api/shutdown` | 关闭服务 |
+
+## 已知边界
+
+- 单个文件上限 512KB，单次导入上限 2000 个文件 / 60MB。
+- 二进制、图片、压缩包、`.git`、`node_modules` 等会自动跳过。
+- 风险标注是**提示性审计**，不是安全扫描结论；同一行代码不同次调用可能给出不同等级。
+- 未签名的 exe 在部分机器上会被 Windows Defender 拦一次，需手动放行。

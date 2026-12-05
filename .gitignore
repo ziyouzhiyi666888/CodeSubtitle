@@ -1,0 +1,6 @@
+# 编译产物
+*.exe
+*.log
+
+# 本地缓存
+.codesubtitle_cache/
