@@ -10,8 +10,10 @@ import (
 )
 
 // 分批参数：超过 Threshold 行才切块，每块 BatchSize 行，3 路并发。
+// Threshold 与 BatchSize 取同值：61–80 行的文件若单批发出去，遇到风险行密集
+// 的代码容易顶到 max_tokens，宁可多一次请求也不要把整文件拖进重试。
 const (
-	Threshold = 80
+	Threshold = 60
 	BatchSize = 60
 	Workers   = 3
 )

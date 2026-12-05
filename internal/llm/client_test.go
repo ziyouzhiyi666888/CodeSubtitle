@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -159,10 +160,11 @@ func TestTranslateStreaming(t *testing.T) {
 }
 
 // finish_reason=length 说明输出被截断，必须当失败处理，不能把半截 JSON 当成功。
+// 内容刻意可解析：只有 strict 判定生效时本用例才会挂，靠 Parse 兜底不算数。
 func TestTranslateRejectsTruncatedStream(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", `[{"line":1,"zh":"甲"`)
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", `[{"line":1,"zh":"甲"}]`)
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n")
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
@@ -201,15 +203,35 @@ func TestParseAcceptsExtraBoundaryLine(t *testing.T) {
 }
 
 // 非流式响应被截断时（strict=true），Translate 必须当失败。
+// 同流式用例：payload 本身合法且够用，只有 finish_reason 判定在起作用。
 func TestTranslateRejectsTruncatedWhole(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"[{\"line\":1"},"finish_reason":"length"}]}`)
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"[{\"line\":1,\"zh\":\"甲\"}]"},"finish_reason":"length"}]}`)
 	}))
 	defer srv.Close()
 
 	if _, _, err := New(srv.URL, "k", "m").Translate(context.Background(), "go", 1, []string{"x"}); err == nil {
 		t.Fatal("非流式截断应报错")
+	}
+}
+
+// 真正的 60 行批量：模型多回一条 from-1 上边界行，必须 60 行全中。
+func TestParseAcceptsExtraBoundaryLineFullBatch(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("[")
+	b.WriteString(`{"line":60,"zh":"上一行"}`)
+	for ln := 61; ln <= 120; ln++ {
+		fmt.Fprintf(&b, `,{"line":%d,"zh":"行%d"}`, ln, ln)
+	}
+	b.WriteString("]")
+
+	subs, matched, err := Parse(b.String(), 61, 60)
+	if err != nil {
+		t.Fatalf("60 行批次多回一条边界行不应报错: %v", err)
+	}
+	if matched != 60 || len(subs) != 60 || subs[0].Line != 61 || subs[59].Line != 120 {
+		t.Fatalf("对齐结果不对: matched=%d len=%d", matched, len(subs))
 	}
 }
 

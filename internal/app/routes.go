@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"codesubtitle/internal/cache"
 	"codesubtitle/internal/config"
 	"codesubtitle/internal/llm"
 	"codesubtitle/internal/project"
@@ -488,7 +489,12 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 		})
 	})
 
+	// 全空结果不落盘：Load 本来就把它当未命中，存了只会每次重译一遍。
 	if allOK && allFull && r.Context().Err() == nil {
+		if cache.AllEmpty(full) {
+			send("done", map[string]interface{}{"cached": false, "saved": false, "missing": 0})
+			return
+		}
 		if err := s.cache.Save(key, st.Model, fe.Path, full); err == nil {
 			send("done", map[string]interface{}{"cached": false, "saved": true, "missing": 0})
 			return

@@ -19,6 +19,7 @@
     total: 0,
     done: 0,
     es: null,
+    gen: 0,
     pendingEntries: null,
     configured: false,
     keyMasked: '',
@@ -292,11 +293,15 @@
 
   function startTranslate(force) {
     closeES();
+    // 上一次留下的灰条必须先清掉：本次若全对齐，留着黄底就是误报。
+    var stale = document.querySelectorAll('.row.partial');
+    for (var i = 0; i < stale.length; i++) stale[i].classList.remove('partial');
     if (!state.pid || !state.path) return;
 
     var url = '/api/translate?pid=' + enc(state.pid) + '&path=' + enc(state.path) + (force ? '&force=1' : '');
     var es = new EventSource(url);
     state.es = es;
+    var gen = ++state.gen;
     state.failCount = 0;
     $('bar').classList.remove('bad');
     setProgress(0, 1);
@@ -359,8 +364,10 @@
       } else {
         setProgress(state.total, state.total, 0);
       }
-      // 计时器要认身份：旧一次翻译的计时器不能把新一次的进度条收走。
-      setTimeout(function () { if (state.es === null) hideProgress(); }, partial > 0 && state.failCount === 0 ? 6000 : 1400);
+      // 计时器认代次：只有“我这代结束了、且没有更新的翻译在跑”才收进度条。
+      setTimeout(function () {
+        if (state.gen === gen && state.es === null) hideProgress();
+      }, partial > 0 || state.failCount > 0 ? 6000 : 1400);
       if (d.cache_error) toast('字幕已显示，但缓存写入失败，下次打开会重新翻译');
       if (d.cached) toast('已命中本地缓存，0 消耗');
     });

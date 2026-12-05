@@ -110,9 +110,17 @@ func (c *Cache) Load(key string, wantLines int) ([]llm.SubLine, bool) {
 	return e.Lines, true
 }
 
+// AllEmpty 判断整份结果是否一行字幕都没有。Load 把这种结果当未命中，
+// 所以 Save 之前也要拦：存了也读不回来，只会每次打开都重译一遍。
+func AllEmpty(subs []llm.SubLine) bool { return allEmpty(subs) }
+
 func allEmpty(subs []llm.SubLine) bool {
 	for _, s := range subs {
-		if strings.TrimSpace(s.ZH) != "" || s.Risk != llm.RiskNone {
+		if strings.TrimSpace(s.ZH) != "" {
+			return false
+		}
+		// 风险字段缺省（空串）等价于 none，不能因为字段没填就算“有内容”。
+		if r := strings.TrimSpace(s.Risk); r != "" && r != llm.RiskNone {
 			return false
 		}
 	}

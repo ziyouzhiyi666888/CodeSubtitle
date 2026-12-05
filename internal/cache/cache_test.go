@@ -82,3 +82,15 @@ func TestLoadMissingKey(t *testing.T) {
 		t.Fatal("不存在的缓存不应命中")
 	}
 }
+
+func TestAllEmpty(t *testing.T) {
+	if !AllEmpty([]llm.SubLine{{Line: 1, ZH: " "}, {Line: 2, ZH: "", Risk: llm.RiskNone}}) {
+		t.Error("全空结果应判为 AllEmpty")
+	}
+	if AllEmpty([]llm.SubLine{{Line: 1, ZH: "有字幕"}}) {
+		t.Error("有字幕不能判为 AllEmpty")
+	}
+	if AllEmpty([]llm.SubLine{{Line: 1, ZH: "", Risk: llm.RiskDanger}}) {
+		t.Error("带风险标记的行不能判为全空")
+	}
+}
