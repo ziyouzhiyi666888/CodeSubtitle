@@ -50,15 +50,19 @@ func TestParseRejectsRelativeNumbering(t *testing.T) {
 	}
 }
 
-// 模型从 0 开始编号：只有 0 那一行落在区间外，其余整体错位一格，必须能识别出来。
+// 模型从 0 开始编号：整批会前移一行，必须报错重试，不能当“部分成功”放行。
 func TestParseRejectsZeroBasedNumbering(t *testing.T) {
 	raw := `[{"line":0,"zh":"甲"},{"line":1,"zh":"乙"}]`
-	_, matched, err := Parse(raw, 1, 2)
-	if err != nil {
-		t.Fatalf("有 1 行命中不应报错: %v", err)
+	if _, matched, err := Parse(raw, 1, 2); err == nil {
+		t.Fatalf("0 起编号应报错，matched=%d", matched)
 	}
-	if matched != 1 {
-		t.Fatalf("应只有 1 行命中，实际 %d", matched)
+}
+
+// 真正的 0 起场景：第二批本应 61-120，模型给了 60..119。
+func TestParseRejectsZeroBasedSecondBatch(t *testing.T) {
+	raw := `[{"line":60,"zh":"甲"},{"line":61,"zh":"乙"}]`
+	if _, _, err := Parse(raw, 61, 2); err == nil {
+		t.Fatal("第二批 0 起编号（从 60 开始）应报错，否则整批串行")
 	}
 }
 
@@ -167,6 +171,19 @@ func TestTranslateRejectsTruncatedStream(t *testing.T) {
 	c := New(srv.URL, "k", "m")
 	if _, _, err := c.Translate(context.Background(), "go", 1, []string{"x"}); err == nil {
 		t.Fatal("输出被截断时应报错")
+	}
+}
+
+// 「测试连接」只发 max_tokens=1，截断是正常现象，不能因此判失败。
+func TestPingToleratesTruncatedReply(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"h"},"finish_reason":"length"}]}`)
+	}))
+	defer srv.Close()
+
+	if _, err := New(srv.URL, "k", "m").Ping(context.Background()); err != nil {
+		t.Fatalf("Ping 不应因截断失败: %v", err)
 	}
 }
 

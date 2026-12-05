@@ -63,16 +63,18 @@ func writable(dir string) bool {
 // Dir 返回实际生效的缓存目录，界面上要显示给用户看。
 func (c *Cache) Dir() string { return c.dir }
 
-// Key 由「文件内容 + 模型 + 接口地址 + 提示词版本」共同决定。
-// 加上模型、接口地址与提示词版本，换模型/换中转站/改提示词都会自动重新翻译，
-// 不会串用旧结果。
-func (c *Cache) Key(model, baseURL, content string) string {
+// Key 由「文件内容 + 模型 + 接口地址 + 语言 + 提示词版本」共同决定。
+// 加语言是因为同一份内容按 .go 和 .txt 打开时，提示词里的语言提示不同，
+// 结果不该互相串用。
+func (c *Cache) Key(model, baseURL, lang, content string) string {
 	h := sha256.New()
 	h.Write([]byte(content))
 	h.Write([]byte{0})
 	h.Write([]byte(model))
 	h.Write([]byte{0})
 	h.Write([]byte(normalizeBase(baseURL)))
+	h.Write([]byte{0})
+	h.Write([]byte(lang))
 	h.Write([]byte{0})
 	h.Write([]byte(llm.PromptVersion))
 	return hex.EncodeToString(h.Sum(nil))

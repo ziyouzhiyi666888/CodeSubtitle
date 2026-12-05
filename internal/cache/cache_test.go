@@ -8,12 +8,12 @@ import (
 
 func TestKeyChangesWithContentAndModel(t *testing.T) {
 	c := New(t.TempDir(), t.TempDir())
-	k1 := c.Key("deepseek-chat", "https://api.deepseek.com", "package main")
-	k2 := c.Key("deepseek-chat", "https://api.deepseek.com", "package main")
-	k3 := c.Key("qwen-plus", "https://api.deepseek.com", "package main")
-	k4 := c.Key("deepseek-chat", "https://api.deepseek.com", "package main // changed")
-	k5 := c.Key("deepseek-chat", "https://relay.example.com/v1", "package main")
-	k6 := c.Key("deepseek-chat", "https://api.deepseek.com/", "package main")
+	k1 := c.Key("deepseek-chat", "https://api.deepseek.com", "go", "package main")
+	k2 := c.Key("deepseek-chat", "https://api.deepseek.com", "go", "package main")
+	k3 := c.Key("qwen-plus", "https://api.deepseek.com", "go", "package main")
+	k4 := c.Key("deepseek-chat", "https://api.deepseek.com", "go", "package main // changed")
+	k5 := c.Key("deepseek-chat", "https://relay.example.com/v1", "go", "package main")
+	k6 := c.Key("deepseek-chat", "https://api.deepseek.com/", "go", "package main")
 
 	if k1 != k2 {
 		t.Error("同样输入应得到同样的 key")
@@ -34,7 +34,7 @@ func TestKeyChangesWithContentAndModel(t *testing.T) {
 
 func TestSaveLoadRoundTrip(t *testing.T) {
 	c := New(t.TempDir(), t.TempDir())
-	key := c.Key("deepseek-chat", "https://api.deepseek.com", "code")
+	key := c.Key("deepseek-chat", "https://api.deepseek.com", "go", "code")
 	subs := []llm.SubLine{
 		{Line: 1, ZH: "第一行", Risk: llm.RiskNone},
 		{Line: 2, ZH: "删文件", Risk: llm.RiskDanger, RiskReason: "会删数据"},
@@ -53,7 +53,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 
 func TestLoadRejectsMismatchedLength(t *testing.T) {
 	c := New(t.TempDir(), t.TempDir())
-	key := c.Key("m", "https://x", "code")
+	key := c.Key("m", "https://x", "go", "code")
 	_ = c.Save(key, "m", "a.go", []llm.SubLine{{Line: 1, ZH: "x"}})
 	if _, ok := c.Load(key, 99); ok {
 		t.Fatal("行数不匹配时不应命中缓存")
@@ -63,7 +63,7 @@ func TestLoadRejectsMismatchedLength(t *testing.T) {
 // 全空字幕（行数对得上但没有一行有内容）必须当未命中，否则空白会被永久固化。
 func TestLoadRejectsAllEmptyLines(t *testing.T) {
 	c := New(t.TempDir(), t.TempDir())
-	key := c.Key("m", "https://x", "code")
+	key := c.Key("m", "https://x", "go", "code")
 	_ = c.Save(key, "m", "a.go", []llm.SubLine{
 		{Line: 1, Risk: llm.RiskNone},
 		{Line: 2, Risk: llm.RiskNone},
@@ -79,3 +79,4 @@ func TestLoadMissingKey(t *testing.T) {
 		t.Fatal("不存在的缓存不应命中")
 	}
 }
+

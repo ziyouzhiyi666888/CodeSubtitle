@@ -183,7 +183,7 @@ func (c *Client) Translate(ctx context.Context, lang string, from int, lines []s
 	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
 		content, err = readStream(resp.Body)
 	} else {
-		content, err = readWhole(resp.Body)
+		content, err = readWhole(resp.Body, true)
 	}
 	if err != nil {
 		return nil, 0, err
@@ -279,7 +279,10 @@ func readStream(r io.Reader) (string, error) {
 	return b.String(), nil
 }
 
-func readWhole(r io.Reader) (string, error) {
+// readWhole 解析非流式响应。strict 为真时把 finish_reason=length 当错误——
+// 字幕要的是完整 JSON，截断必错；但「测试连接」只发 max_tokens=1，
+// 截断是正常现象（Ping 传 false）。
+func readWhole(r io.Reader, strict bool) (string, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, 8*1024*1024))
 	if err != nil {
 		return "", err
@@ -301,7 +304,7 @@ func readWhole(r io.Reader) (string, error) {
 			truncated = true
 		}
 	}
-	if truncated {
+	if truncated && strict {
 		return b.String(), fmt.Errorf("模型输出被 max_tokens 上限截断，本批字幕不完整，请重试或改用输出更长的模型")
 	}
 	return b.String(), nil
@@ -333,7 +336,7 @@ func (c *Client) Ping(ctx context.Context) (PingResult, error) {
 	}
 	defer resp.Body.Close()
 
-	text, err := readWhole(resp.Body)
+	text, err := readWhole(resp.Body, false)
 	if err != nil {
 		return PingResult{}, err
 	}

@@ -30,8 +30,12 @@ func Parse(raw string, from, count int) ([]SubLine, int, error) {
 	}
 
 	byLine := make(map[int]SubLine, count)
+	minLn := -1
 	for _, o := range objs {
 		ln := toInt(o.Line)
+		if ln >= 0 && (minLn < 0 || ln < minLn) {
+			minLn = ln
+		}
 		if ln < from || ln >= from+count {
 			continue // 越界行号直接丢弃，绝不污染别的行
 		}
@@ -47,7 +51,12 @@ func Parse(raw string, from, count int) ([]SubLine, int, error) {
 		byLine[ln] = s
 	}
 
-	// 一行都没落进来：模型编号方式错了（常见是相对编号或 0 起编号）。
+	// 0 起编号：模型从 from-1 开始，整批会整体前移一行。这种错位必须当失败处理。
+	if minLn >= 0 && minLn == from-1 {
+		return nil, 0, fmt.Errorf("模型从第 %d 行开始编号（本批应从第 %d 行起），疑似 0 起编号，整批会错位，作废重试", minLn, from)
+	}
+
+	// 一行都没落进来：模型编号方式错了（常见是相对编号）。
 	// 这种结果必须当失败处理，否则整批空白会被写进缓存永久固化。
 	if len(byLine) == 0 {
 		return nil, 0, fmt.Errorf("模型返回的行号全部落在 %d-%d 之外，疑似相对编号或 0 起编号，本批作废", from, from+count-1)

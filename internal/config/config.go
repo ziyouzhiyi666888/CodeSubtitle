@@ -188,6 +188,10 @@ func NormalizeKey(k string) string {
 	if len(k) >= 7 && strings.EqualFold(k[:7], "bearer ") {
 		k = strings.TrimSpace(k[7:])
 	}
+	// 也常见 “export API_KEY=sk-xxx” 整行粘进来，先把 export 去掉。
+	if len(k) >= 7 && strings.EqualFold(k[:7], "export ") {
+		k = strings.TrimSpace(k[7:])
+	}
 	// 用户常把整行导出的 “API_KEY=sk-xxx” 一起粘进来。
 	// 只在等号左边是合法环境变量名（字母数字下划线）时才剥前缀，
 	// 免得把 base64/JWT 风格密钥自带的 = 当成赋值号截断。

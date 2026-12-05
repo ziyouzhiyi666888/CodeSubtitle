@@ -22,7 +22,7 @@ import (
 )
 
 // Version 会显示在界面上，方便用户确认拿到的是哪一版。
-const Version = "1.0.1"
+const Version = "1.0.2"
 
 // Server 是整个本地控制台：HTTP 服务 + 配置 + 缓存 + 会话。
 type Server struct {
@@ -229,9 +229,6 @@ func (s *Server) originAllowed(origin string) bool {
 
 func (s *Server) tokenOK(r *http.Request) bool {
 	if c, err := r.Cookie(tokenCookie); err == nil && c.Value == s.token {
-		return true
-	}
-	if r.URL.Query().Get("t") == s.token {
 		return true
 	}
 	return r.Header.Get("X-CS-Token") == s.token

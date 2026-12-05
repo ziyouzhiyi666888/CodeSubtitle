@@ -31,7 +31,9 @@ type Result struct {
 	Batch Batch
 	Subs  []llm.SubLine
 	Full  bool
-	Err   error
+	// Missing 是本批里模型没有给出有效行号的行数，用来向用户交代“这批没对齐完”。
+	Missing int
+	Err     error
 }
 
 // Split 把整份代码切成批次。短文件不切，直接一批发走。
@@ -128,7 +130,11 @@ func runOne(ctx context.Context, cl *llm.Client, lang string, b Batch) Result {
 
 		subs, matched, err := cl.Translate(ctx, lang, b.From, b.Lines)
 		if err == nil {
-			return Result{Batch: b, Subs: subs, Full: matched >= len(b.Lines)}
+			missing := len(b.Lines) - matched
+			if missing < 0 {
+				missing = 0
+			}
+			return Result{Batch: b, Subs: subs, Full: missing == 0, Missing: missing}
 		}
 		lastErr = err
 

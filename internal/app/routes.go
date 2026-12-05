@@ -326,7 +326,7 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	content := strings.Join(fe.Lines, "\n")
-	key := s.cache.Key(s.store.Get().Model, s.store.Get().BaseURL, content)
+	key := s.cache.Key(s.store.Get().Model, s.store.Get().BaseURL, fe.Lang, content)
 
 	resp := map[string]interface{}{
 		"path":     fe.Path,
@@ -438,7 +438,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	content := strings.Join(fe.Lines, "\n")
-	key := s.cache.Key(st.Model, st.BaseURL, content)
+	key := s.cache.Key(st.Model, st.BaseURL, fe.Lang, content)
 
 	// 缓存命中：0 毫秒返回，不产生任何 API 调用。
 	if !force {
@@ -460,6 +460,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 
 	allOK := true   // 每一批都没报错
 	allFull := true // 每一批的行号都完整对上了，才敢写缓存
+	missingLines := 0
 	client := llm.New(st.BaseURL, st.APIKey, st.Model)
 
 	translate.Run(r.Context(), client, fe.Lang, fe.Lines, translate.Workers, func(res translate.Result) {
@@ -472,8 +473,12 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 		}
 		if !res.Full {
 			// 部分行号没对上：界面照常显示已回来的部分，但这份结果不写缓存，
-			// 否则一份漏行的字幕会被缓存永久固化。
+			// 并且要明确告诉用户“这批没对齐完”，否则空白/错位会被误认为正常。
 			allFull = false
+			missingLines += res.Missing
+			send("partial", map[string]interface{}{
+				"from": res.Batch.From, "to": res.Batch.To, "missing": res.Missing,
+			})
 		}
 		translate.Apply(full, res.Subs)
 		send("batch", map[string]interface{}{
@@ -483,11 +488,11 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 
 	if allOK && allFull && r.Context().Err() == nil {
 		if err := s.cache.Save(key, st.Model, fe.Path, full); err == nil {
-			send("done", map[string]interface{}{"cached": false, "saved": true})
+			send("done", map[string]interface{}{"cached": false, "saved": true, "missing": 0})
 			return
 		}
 	}
-	send("done", map[string]interface{}{"cached": false, "saved": false})
+	send("done", map[string]interface{}{"cached": false, "saved": false, "missing": missingLines})
 }
 
 /* ---------------- 杂项 ---------------- */

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,6 +53,40 @@ func TestGuardRejectsCrossSitePost(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("跨站 POST 应被拒绝，实际 %d", rec.Code)
+	}
+}
+
+// 用真实 listener 覆盖「合法同源 POST 放行」这条路径：
+// 之前所有用例都在 ln==nil 下跑，hostAllowed 直接返回 true，等于没测。
+func TestGuardAllowsSameOriginPost(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("监听失败: %v", err)
+	}
+	defer ln.Close()
+
+	s := &Server{token: "secret", ln: ln}
+	h := s.guard(okHandler())
+	addr := ln.Addr().String()
+
+	req := httptest.NewRequest(http.MethodPost, "http://"+addr+"/api/config", nil)
+	req.Host = addr
+	req.Header.Set("Origin", "http://"+addr)
+	req.AddCookie(&http.Cookie{Name: tokenCookie, Value: "secret"})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("同源 POST 应放行，实际 %d", rec.Code)
+	}
+
+	// 同一个请求，换成恶意 Host：DNS rebinding 必须被拦。
+	bad := httptest.NewRequest(http.MethodGet, "http://"+addr+"/api/state", nil)
+	bad.Host = "evil.example"
+	bad.AddCookie(&http.Cookie{Name: tokenCookie, Value: "secret"})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bad)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("非法 Host 应被拒绝，实际 %d", rec.Code)
 	}
 }
 

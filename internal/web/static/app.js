@@ -13,6 +13,7 @@
     rowIndex: {},
     openSeq: 0,
     failCount: 0,
+    partialLines: 0,
     cc: true,
     riskOnly: false,
     total: 0,
@@ -301,39 +302,57 @@
     setProgress(0, 1);
 
     es.addEventListener('meta', function (e) {
+      if (state.es !== es) return;
       var d = JSON.parse(e.data);
       state.total = d.batches || 1;
       state.done = 0;
       state.failCount = 0;
+      state.partialLines = 0;
       setProgress(0, state.total);
     });
 
     es.addEventListener('batch', function (e) {
+      if (state.es !== es) return;
       var d = JSON.parse(e.data);
       (d.lines || []).forEach(applySub);
       state.done++;
       setProgress(state.done, state.total, state.failCount);
     });
 
+    es.addEventListener('partial', function (e) {
+      if (state.es !== es) return;
+      var d = JSON.parse(e.data);
+      state.partialLines += (d.missing || 0);
+    });
+
     es.addEventListener('fail', function (e) {
+      if (state.es !== es) return;
       var d = JSON.parse(e.data);
       state.failCount++;
       toast('第 ' + d.from + '–' + d.to + ' 行翻译失败：' + d.message);
     });
 
     es.addEventListener('done', function (e) {
+      if (state.es !== es) return;
       var d = JSON.parse(e.data);
       closeES();
+      var partial = d.missing || state.partialLines || 0;
       if (state.failCount > 0) {
         // 有批次失败就不能显示“翻译完成”：否则用户以为空白行本来就没有字幕。
         $('progress').hidden = false;
         $('bar').style.width = '100%';
         $('bar').classList.add('bad');
         $('ptext').textContent = '完成，但 ' + state.failCount + ' 批失败，请点「重新翻译」';
+      } else if (partial > 0) {
+        // 行号没全对上：显示出来了，但没写缓存，下次打开还得重译，必须讲清楚。
+        $('progress').hidden = false;
+        $('bar').style.width = '100%';
+        $('bar').classList.add('bad');
+        $('ptext').textContent = '有 ' + partial + ' 行没对齐，本次不写缓存';
       } else {
         setProgress(state.total, state.total, 0);
       }
-      setTimeout(hideProgress, 1400);
+      setTimeout(hideProgress, partial > 0 && state.failCount === 0 ? 6000 : 1400);
       if (d.cached) toast('已命中本地缓存，0 消耗');
     });
 
