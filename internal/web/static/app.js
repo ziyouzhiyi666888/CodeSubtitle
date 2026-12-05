@@ -361,6 +361,11 @@
         $('bar').style.width = '100%';
         $('bar').classList.add('bad');
         $('ptext').textContent = '有 ' + partial + ' 行没对齐，本次不写缓存';
+      } else if (d.all_empty) {
+        // 模型对每一行都回了空字幕：文件本身是空行/纯结构符号，别让用户以为翻译坏了。
+        $('progress').hidden = false;
+        $('bar').style.width = '100%';
+        $('ptext').textContent = '这个文件全是空行或结构符号，没有可显示的字幕（未写缓存）';
       } else {
         setProgress(state.total, state.total, 0);
       }

@@ -22,7 +22,7 @@ import (
 )
 
 // Version 会显示在界面上，方便用户确认拿到的是哪一版。
-const Version = "1.0.4"
+const Version = "1.0.5"
 
 // Server 是整个本地控制台：HTTP 服务 + 配置 + 缓存 + 会话。
 type Server struct {
@@ -129,7 +129,7 @@ func (s *Server) sweep() {
 	for {
 		select {
 		case <-ticker.C:
-			for _, dir := range s.sessions.reclaim(6 * time.Hour) {
+			for _, dir := range s.sessions.reclaim(time.Hour) {
 				if dir != "" {
 					_ = os.RemoveAll(dir)
 				}
@@ -241,11 +241,12 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 首次打开就把令牌写进 Cookie，之后同源请求自动携带。
+	// 前端从不读这个值，所以挂 HttpOnly，别让任何脚本有机会把它读走。
 	http.SetCookie(w, &http.Cookie{
 		Name:     tokenCookie,
 		Value:    s.token,
 		Path:     "/",
-		HttpOnly: false,
+		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	})
 	data, err := web.Files.ReadFile("static/index.html")

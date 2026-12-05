@@ -96,3 +96,31 @@ func (sm *sessionManager) reclaim(maxAge time.Duration) []string {
 	}
 	return dirs
 }
+
+// trim 把会话数压到 max 以内，按创建时间淘汰最旧的，返回其工作目录供调用方清理。
+// 前端只认最新一次导入，旧快照留着只会白占内存（每次导入上限 60MB）。
+func (sm *sessionManager) trim(max int) []string {
+	if max <= 0 {
+		return nil
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if len(sm.m) <= max {
+		return nil
+	}
+	old := make([]*Session, 0, len(sm.m))
+	for _, s := range sm.m {
+		old = append(old, s)
+	}
+	sort.Slice(old, func(i, j int) bool { return old[i].Created.Before(old[j].Created) })
+
+	var dirs []string
+	for i := 0; i < len(old)-max; i++ {
+		dirs = append(dirs, old[i].Dir)
+		delete(sm.m, old[i].ID)
+	}
+	return dirs
+}
+
+// MaxSessions 是常驻会话上限：够用（来回切几份代码），又不会无限涨。
+const MaxSessions = 8

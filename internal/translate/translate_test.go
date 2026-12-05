@@ -60,3 +60,14 @@ func TestApplyIgnoresOutOfRange(t *testing.T) {
 		t.Fatalf("第 1 行未写入: %+v", dst)
 	}
 }
+
+// 生产常量必须真的生效：61 行切 60+1，60 行整批。
+func TestSplitUsesProductionThreshold(t *testing.T) {
+	b := Split(makeCode(61), Threshold, BatchSize)
+	if len(b) != 2 || b[0].From != 1 || b[0].To != 60 || b[1].From != 61 || b[1].To != 61 {
+		t.Fatalf("61 行应切成 60+1，实际 %+v", b)
+	}
+	if len(Split(makeCode(60), Threshold, BatchSize)) != 1 {
+		t.Error("60 行应整批不切")
+	}
+}

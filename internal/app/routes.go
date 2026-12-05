@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -288,6 +289,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	sess.Tree = project.BuildTree(sizes)
 
 	s.sessions.add(sess)
+	// 只留最近几次导入：旧快照前端已经用不上了，留着白占内存。
+	for _, dir := range s.sessions.trim(MaxSessions) {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
+	}
 
 	writeJSON(w, map[string]interface{}{
 		"pid":        sess.ID,
@@ -446,7 +453,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 		if subs, hit := s.cache.Load(key, len(fe.Lines)); hit {
 			send("meta", map[string]interface{}{"batches": 1, "from_cache": true, "lines": len(fe.Lines)})
 			send("batch", map[string]interface{}{"from": 1, "to": len(fe.Lines), "lines": subs})
-			send("done", map[string]interface{}{"cached": true, "saved": true})
+			send("done", map[string]interface{}{"cached": true, "saved": false})
 			return
 		}
 	}
@@ -490,11 +497,14 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// 全空结果不落盘：Load 本来就把它当未命中，存了只会每次重译一遍。
-	if allOK && allFull && r.Context().Err() == nil {
-		if cache.AllEmpty(full) {
-			send("done", map[string]interface{}{"cached": false, "saved": false, "missing": 0})
-			return
-		}
+	save, empty := shouldSave(allOK, allFull, r.Context().Err(), full)
+	if empty {
+		send("done", map[string]interface{}{
+			"cached": false, "saved": false, "missing": 0, "all_empty": true,
+		})
+		return
+	}
+	if save {
 		if err := s.cache.Save(key, st.Model, fe.Path, full); err == nil {
 			send("done", map[string]interface{}{"cached": false, "saved": true, "missing": 0})
 			return
@@ -506,6 +516,18 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	send("done", map[string]interface{}{"cached": false, "saved": false, "missing": missingLines})
+}
+
+// shouldSave 判断这份结果是否值得写缓存：每批都成功且完整、请求没被取消，且不是全空。
+// allEmpty 单独返回，是为了让前端能把「文件本来就没字幕」和「翻译坏了」区分开。
+func shouldSave(allOK, allFull bool, ctxErr error, full []llm.SubLine) (save, allEmpty bool) {
+	if !allOK || !allFull || ctxErr != nil {
+		return false, false
+	}
+	if cache.AllEmpty(full) {
+		return false, true
+	}
+	return true, false
 }
 
 /* ---------------- 杂项 ---------------- */

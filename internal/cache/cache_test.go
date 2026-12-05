@@ -94,3 +94,10 @@ func TestAllEmpty(t *testing.T) {
 		t.Error("带风险标记的行不能判为全空")
 	}
 }
+
+// 风险字段缺省（空串）也必须算全空：否则这类结果会被写进缓存再读不回来。
+func TestAllEmptyTreatsBlankRiskAsNone(t *testing.T) {
+	if !AllEmpty([]llm.SubLine{{Line: 1, ZH: "", Risk: ""}}) {
+		t.Error("Risk 为空串时应视为 none")
+	}
+}
