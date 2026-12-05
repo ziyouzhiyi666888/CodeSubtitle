@@ -217,6 +217,17 @@
       renderFile(res);
     } catch (e) {
       if (seq !== state.openSeq) return;
+      // 打开失败不能留下半截状态：旧行的 DOM 已经被清空，
+      // 再按旧 state.path 重译只会把字幕写进已经不在页面上的行。
+      state.path = null;
+      state.lines = [];
+      state.subs = [];
+      state.rowIndex = {};
+      $('btnRetry').hidden = true;
+      $('code').innerHTML = '<div class="tree-empty">打开失败：' + esc(e.message) + '</div>';
+      if (/过期|expired/i.test(e.message)) {
+        state.pid = null;
+      }
       toast('打开失败：' + e.message);
     }
   }
@@ -365,14 +376,14 @@
         // 模型对每一行都回了空字幕：文件本身是空行/纯结构符号，别让用户以为翻译坏了。
         $('progress').hidden = false;
         $('bar').style.width = '100%';
-        $('ptext').textContent = '这个文件全是空行或结构符号，没有可显示的字幕（未写缓存）';
+        $('ptext').textContent = '模型对每一行都返回了空字幕（文件可能全是空行/结构符号），本次未写缓存';
       } else {
         setProgress(state.total, state.total, 0);
       }
       // 计时器认代次：只有“我这代结束了、且没有更新的翻译在跑”才收进度条。
       setTimeout(function () {
         if (state.gen === gen && state.es === null) hideProgress();
-      }, partial > 0 || state.failCount > 0 ? 6000 : 1400);
+      }, partial > 0 || state.failCount > 0 || d.all_empty ? 6000 : 1400);
       if (d.cache_error) toast('字幕已显示，但缓存写入失败，下次打开会重新翻译');
       if (d.cached) toast('已命中本地缓存，0 消耗');
     });

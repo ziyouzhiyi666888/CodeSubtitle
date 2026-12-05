@@ -21,8 +21,8 @@ import (
 	"codesubtitle/internal/web"
 )
 
-// Version 会显示在界面上，方便用户确认拿到的是哪一版。
-const Version = "1.0.5"
+// Version 是当前版本号，/api/state 会带出去，方便确认拿到的是哪一版。
+const Version = "1.0.6"
 
 // Server 是整个本地控制台：HTTP 服务 + 配置 + 缓存 + 会话。
 type Server struct {
@@ -114,12 +114,6 @@ func (s *Server) Shutdown() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = s.httpSrv.Shutdown(ctx)
-
-		for _, sess := range s.sessions.all() {
-			if sess.Dir != "" {
-				_ = os.RemoveAll(sess.Dir)
-			}
-		}
 	})
 }
 
@@ -129,11 +123,7 @@ func (s *Server) sweep() {
 	for {
 		select {
 		case <-ticker.C:
-			for _, dir := range s.sessions.reclaim(time.Hour) {
-				if dir != "" {
-					_ = os.RemoveAll(dir)
-				}
-			}
+			s.sessions.reclaim(time.Hour)
 			s.cache.Prune(30 * 24 * time.Hour)
 		case <-s.stopCh:
 			return

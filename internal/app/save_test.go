@@ -34,3 +34,11 @@ func TestShouldSave(t *testing.T) {
 		}
 	}
 }
+
+// 失败 + 全空同时出现时，不能让「全空」掩盖真正的失败。
+func TestShouldSaveFailureWinsOverEmpty(t *testing.T) {
+	blank := []llm.SubLine{{Line: 1, ZH: ""}}
+	if save, empty := shouldSave(false, true, nil, blank); save || empty {
+		t.Fatalf("失败且全空应返回 (false,false)，实际 (%v,%v)", save, empty)
+	}
+}

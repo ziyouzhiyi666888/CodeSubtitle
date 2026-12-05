@@ -104,3 +104,29 @@ func TestValidBaseURL(t *testing.T) {
 		}
 	}
 }
+
+// 令牌 Cookie 必须 HttpOnly 且 SameSite=Strict：前端从不读它，脚本也不该能读。
+func TestIndexCookieIsHttpOnly(t *testing.T) {
+	s := &Server{token: "secret"}
+	rec := httptest.NewRecorder()
+	s.handleIndex(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	var got *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == tokenCookie {
+			got = c
+		}
+	}
+	if got == nil {
+		t.Fatal("首页应下发令牌 Cookie")
+	}
+	if !got.HttpOnly {
+		t.Error("令牌 Cookie 必须 HttpOnly")
+	}
+	if got.SameSite != http.SameSiteStrictMode {
+		t.Error("令牌 Cookie 必须 SameSite=Strict")
+	}
+	if got.Value != "secret" {
+		t.Errorf("令牌值不对: %q", got.Value)
+	}
+}

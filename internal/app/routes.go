@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -288,13 +287,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	sortPaths(sess.Order)
 	sess.Tree = project.BuildTree(sizes)
 
-	s.sessions.add(sess)
 	// 只留最近几次导入：旧快照前端已经用不上了，留着白占内存。
-	for _, dir := range s.sessions.trim(MaxSessions) {
-		if dir != "" {
-			_ = os.RemoveAll(dir)
-		}
-	}
+	s.sessions.addTrimmed(sess, MaxSessions)
 
 	writeJSON(w, map[string]interface{}{
 		"pid":        sess.ID,

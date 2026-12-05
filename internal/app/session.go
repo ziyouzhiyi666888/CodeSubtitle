@@ -19,15 +19,33 @@ type FileEntry struct {
 }
 
 // Session 是一次导入产生的项目快照。
+// 内容全在内存里，不落磁盘副本，所以没有任何临时目录要清理。
 type Session struct {
 	ID      string
-	Dir     string // 临时工作目录，仅用于放副本
 	Files   map[string]*FileEntry
 	Tree    []*project.Node
 	Order   []string
 	Created time.Time
 
-	mu sync.RWMutex
+	mu       sync.RWMutex
+	lastUsed time.Time
+}
+
+// touch 记一次访问：回收按活动时间算，不能按导入时间算。
+func (s *Session) touch() {
+	s.mu.Lock()
+	s.lastUsed = time.Now()
+	s.mu.Unlock()
+}
+
+// usedAt 返回最后一次访问时间（没访问过就用创建时间）。
+func (s *Session) usedAt() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.lastUsed.IsZero() {
+		return s.Created
+	}
+	return s.lastUsed
 }
 
 // File 按相对路径取文件。
@@ -63,10 +81,20 @@ func (sm *sessionManager) add(s *Session) {
 	sm.m[s.ID] = s
 }
 
+// addTrimmed 登记会话并立刻把总数压到上限内，返回被淘汰的个数。
+// 调用点就是这里，测试打这里才能锁住「不会只增不减」。
+func (sm *sessionManager) addTrimmed(s *Session, max int) int {
+	sm.add(s)
+	return sm.trim(max)
+}
+
 func (sm *sessionManager) get(id string) (*Session, bool) {
 	sm.mu.RLock()
-	defer sm.mu.RUnlock()
 	s, ok := sm.m[id]
+	sm.mu.RUnlock()
+	if ok {
+		s.touch()
+	}
 	return s, ok
 }
 
@@ -81,32 +109,33 @@ func (sm *sessionManager) all() []*Session {
 	return out
 }
 
-// reclaim 清理过期的会话，同时回收临时目录，避免长时间运行后磁盘越占越多。
-func (sm *sessionManager) reclaim(maxAge time.Duration) []string {
+// reclaim 清理长时间没被访问的会话，返回删掉的个数。
+// 按 lastUsed 算而不是按 Created：用户正在读的项目不能因为「导入得早」被删。
+func (sm *sessionManager) reclaim(maxAge time.Duration) int {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
 	deadline := time.Now().Add(-maxAge)
-	var dirs []string
+	n := 0
 	for id, s := range sm.m {
-		if s.Created.Before(deadline) {
-			dirs = append(dirs, s.Dir)
+		if s.usedAt().Before(deadline) {
 			delete(sm.m, id)
+			n++
 		}
 	}
-	return dirs
+	return n
 }
 
-// trim 把会话数压到 max 以内，按创建时间淘汰最旧的，返回其工作目录供调用方清理。
+// trim 把会话数压到 max 以内，按创建时间淘汰最旧的，返回淘汰个数。
 // 前端只认最新一次导入，旧快照留着只会白占内存（每次导入上限 60MB）。
-func (sm *sessionManager) trim(max int) []string {
+func (sm *sessionManager) trim(max int) int {
 	if max <= 0 {
-		return nil
+		return 0
 	}
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	if len(sm.m) <= max {
-		return nil
+		return 0
 	}
 	old := make([]*Session, 0, len(sm.m))
 	for _, s := range sm.m {
@@ -114,12 +143,11 @@ func (sm *sessionManager) trim(max int) []string {
 	}
 	sort.Slice(old, func(i, j int) bool { return old[i].Created.Before(old[j].Created) })
 
-	var dirs []string
-	for i := 0; i < len(old)-max; i++ {
-		dirs = append(dirs, old[i].Dir)
+	n := len(old) - max
+	for i := 0; i < n; i++ {
 		delete(sm.m, old[i].ID)
 	}
-	return dirs
+	return n
 }
 
 // MaxSessions 是常驻会话上限：够用（来回切几份代码），又不会无限涨。

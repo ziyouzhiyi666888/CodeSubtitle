@@ -6,7 +6,7 @@
 - 纯 Go 标准库，零第三方依赖
 - 单文件绿色 exe，双击即用，不弹黑框
 - 自带 API Key（BYOK），翻译费用直接付给模型厂商，本工具不经手任何算力
-- 本地哈希缓存，同一份代码只翻一次（例外：全空结果或行号未对齐的批次不写缓存，会重新翻）
+- 本地哈希缓存，同一份代码只翻一次（例外：全空结果或行号未对齐时整份不写缓存，会重新翻）
 
 ## 快速开始
 
@@ -44,8 +44,8 @@ Qwen 必须用 `compatible-mode` 兼容地址，不要填 DashScope 原生接口
 
 | 内容 | 位置 |
 |---|---|
-| 配置（含 API Key） | `%LOCALAPPDATA%\CodeSubtitle\config.json`，不可写时回退到 exe 同级 |
-| 翻译缓存 | exe 同级 `.codesubtitle_cache\`，不可写时回退到 `%LOCALAPPDATA%\CodeSubtitle\cache\` |
+| 配置（含 API Key） | `%LOCALAPPDATA%\CodeSubtitle\config.json`，不可写时回退到 exe 同级，再不行回退到 `%TEMP%` |
+| 翻译缓存 | exe 同级 `.codesubtitle_cache\`，不可写时回退到 `%LOCALAPPDATA%\CodeSubtitle\cache\`，再不行回退到 `%TEMP%\CodeSubtitleCache` |
 
 界面的 `/api/state` 会返回实际生效的缓存目录。
 
@@ -96,3 +96,5 @@ go run . -no-browser -port 8791
 - 二进制、图片、压缩包、`.git`、`node_modules` 等会自动跳过。
 - 风险标注是**提示性审计**，不是安全扫描结论；同一行代码不同次调用可能给出不同等级。
 - 未签名的 exe 在部分机器上会被 Windows Defender 拦一次，需手动放行。
+- 极少数情况下模型用 0 起编号且多回一条上边界行，整批可能整体错位一格；概率很低，不做额外规则以免误杀正常批次。
+- 内存里最多常驻 8 份导入快照（每份上限 60MB），旧快照按导入时间淘汰；超过 1 小时没访问的会话会被回收。
