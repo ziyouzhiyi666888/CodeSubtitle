@@ -230,7 +230,14 @@
       $('btnRetry').hidden = true;
       $('code').innerHTML = '<div class="tree-empty">打开失败：' + esc(e.message) + '</div>';
       if (/过期|expired/i.test(e.message)) {
+        // 走 /api/file 的过期路径与服务端 SSE 的 expired 分支保持同一收场：
+        // 清 pid、清树、回到空态并弹提示，不能只留一句 toast 让人继续点空。
         state.pid = null;
+        $('code').hidden = true;
+        $('empty').hidden = false;
+        renderTree([]);
+        showNotice('会话已过期', '内存里的项目快照已被回收，请重新拖入文件。');
+        return;
       }
       toast('打开失败：' + e.message);
     }
@@ -374,6 +381,10 @@
         state.partialLines = 0;
         hideProgress();
         $('btnRetry').hidden = true;
+        // 旧代码画面也要收掉：否则关掉弹窗后，用户看到的是一份没有字幕的旧文件。
+        $('code').innerHTML = '';
+        $('code').hidden = true;
+        $('empty').hidden = false;
         renderTree([]);
         if ($('fileCount')) $('fileCount').textContent = '';
         showNotice('会话已过期', '内存里的项目快照已被回收，请重新拖入文件。');
@@ -498,6 +509,17 @@
       return;
     }
 
+    // 换项目先收掉上一条流与旧画面：否则旧 SSE 的批次会落到即将被替换的旧行上。
+    closeES();
+    state.path = null;
+    state.lines = [];
+    state.rowIndex = {};
+    state.total = 0;
+    state.done = 0;
+    state.failCount = 0;
+    state.partialLines = 0;
+    hideProgress();
+
     var fd = new FormData();
     entries.forEach(function (e) {
       fd.append('file', e.file, encodeURIComponent(e.path));
@@ -510,6 +532,11 @@
       renderTree(res.tree || []);
       $('fileCount').textContent = res.file_count + ' 个文件';
       if (!res.file_count) {
+        // 没有可读文件就回到空态，别把上一个项目的代码留在屏幕上。
+        $('code').innerHTML = '';
+        $('code').hidden = true;
+        $('empty').hidden = false;
+        $('btnRetry').hidden = true;
         showNotice('没有可读文件', '已自动过滤 .git、node_modules、二进制文件与超大文件，请换一个代码目录试试。');
         return;
       }

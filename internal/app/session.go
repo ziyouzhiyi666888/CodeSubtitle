@@ -126,7 +126,7 @@ func (sm *sessionManager) reclaim(maxAge time.Duration) int {
 	return n
 }
 
-// trim 把会话数压到 max 以内，按创建时间淘汰最旧的，返回淘汰个数。
+// trim 把会话数压到 max 以内，按最后访问时间淘汰最旧的，返回淘汰个数。
 // 前端只认最新一次导入，旧快照留着只会白占内存（每次导入上限 60MB）。
 func (sm *sessionManager) trim(max int) int {
 	if max <= 0 {
