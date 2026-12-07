@@ -22,6 +22,8 @@
     arch: null,
     labels: null,
     archView: false,
+    archMode: 'layered',
+    archCollapsed: {},
     pendingEntries: null,
     configured: false,
     keyMasked: '',
@@ -646,11 +648,28 @@
     var head = document.createElement('div');
     head.className = 'arch-head';
     var intro = (state.labels && state.labels.intro) ||
-      '按目录画的结构图：箭头表示「谁用到谁」，最左边是底层，右边是上层。点方框看它有哪些文件。';
+      (state.archMode === 'tree'
+        ? '按目录分层的树：展开方块看子目录，虚线箭头表示「跨目录用到谁」。点方块看它有哪些文件。'
+        : '按目录画的结构图：箭头表示「谁用到谁」，最左边是底层，右边是上层。点方框看它有哪些文件。');
     var p = document.createElement('p');
     p.className = 'arch-intro';
     p.textContent = intro;
     head.appendChild(p);
+
+    var modes = document.createElement('div');
+    modes.className = 'arch-modes';
+    [['layered', '分层'], ['tree', '树状']].forEach(function (m) {
+      var mb = document.createElement('button');
+      mb.className = 'chip' + (state.archMode === m[0] ? ' on' : '');
+      mb.textContent = m[1];
+      mb.addEventListener('click', function () {
+        if (state.archMode === m[0]) return;
+        state.archMode = m[0];
+        renderArch();
+      });
+      modes.appendChild(mb);
+    });
+    head.appendChild(modes);
 
     var order = archOrder();
     if (order.length) {
@@ -679,6 +698,11 @@
       head.appendChild(ai);
     }
     box.appendChild(head);
+
+    if (state.archMode === 'tree') {
+      drawArchTree(box, g);
+      return;
+    }
 
     var depth = archDepth(g);
     var rows = {};
@@ -753,6 +777,180 @@
 
       var tip = document.createElementNS(ns, 'title');
       tip.textContent = n.name + '（' + n.files + ' 个文件）' + (label ? '：' + label : '');
+      grp.appendChild(tip);
+
+      grp.addEventListener('click', function () { showArchFiles(n); });
+      svg.appendChild(grp);
+    });
+
+    var scroll = document.createElement('div');
+    scroll.className = 'arch-scroll';
+    scroll.appendChild(svg);
+    box.appendChild(scroll);
+
+    var list = document.createElement('div');
+    list.className = 'arch-files';
+    list.id = 'archFiles';
+    box.appendChild(list);
+  }
+
+  function shortName(id) {
+    var i = id.lastIndexOf('/');
+    return i >= 0 ? id.slice(i + 1) : id;
+  }
+
+  function drawArchTree(box, g) {
+    var byId = {}, roots = [];
+    g.nodes.forEach(function (n) {
+      byId[n.id] = { id: n.id, node: n, children: [] };
+    });
+    g.nodes.forEach(function (n) {
+      if (n.id === '.') return;
+      var parent = n.id.indexOf('/') >= 0 ? n.id.slice(0, n.id.lastIndexOf('/')) : '.';
+      while (parent !== '.' && !byId[parent]) {
+        var cut = parent.lastIndexOf('/');
+        parent = cut >= 0 ? parent.slice(0, cut) : '.';
+      }
+      if (byId[parent] && parent !== n.id) byId[parent].children.push(byId[n.id]);
+      else roots.push(byId[n.id]);
+    });
+    if (byId['.']) roots.unshift(byId['.']);
+
+    function sortKids(t) {
+      t.children.sort(function (a, b) { return shortName(a.id) < shortName(b.id) ? -1 : 1; });
+      t.children.forEach(sortKids);
+    }
+    roots.forEach(sortKids);
+
+    var W = 168, H = 52, GX = 26, GY = 58, PAD = 22;
+    var cursor = 0, placed = [], maxDepth = 0;
+    function place(t, d) {
+      t.depth = d;
+      if (d > maxDepth) maxDepth = d;
+      var kids = state.archCollapsed[t.id] ? [] : t.children;
+      t.kids = kids;
+      if (!kids.length) {
+        t.x = cursor;
+        cursor += W + GX;
+      } else {
+        kids.forEach(function (c) { place(c, d + 1); });
+        t.x = (kids[0].x + kids[kids.length - 1].x) / 2;
+      }
+      t.y = PAD + d * (H + GY);
+      placed.push(t);
+    }
+    roots.forEach(function (r) { place(r, 0); });
+
+    var width = Math.max(cursor - GX, W) + PAD * 2;
+    var height = PAD * 2 + (maxDepth + 1) * H + maxDepth * GY;
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('class', 'arch-svg');
+
+    var defs = document.createElementNS(ns, 'defs');
+    var marker = document.createElementNS(ns, 'marker');
+    marker.setAttribute('id', 'archArrow');
+    marker.setAttribute('viewBox', '0 0 10 10');
+    marker.setAttribute('refX', '9');
+    marker.setAttribute('refY', '5');
+    marker.setAttribute('markerWidth', '6');
+    marker.setAttribute('markerHeight', '6');
+    marker.setAttribute('orient', 'auto-start-reverse');
+    var mp = document.createElementNS(ns, 'path');
+    mp.setAttribute('d', 'M0,0 L10,5 L0,10 z');
+    mp.setAttribute('fill', '#8b5cf6');
+    marker.appendChild(mp);
+    defs.appendChild(marker);
+    svg.appendChild(defs);
+
+    // 先画父子连接线，再画跨目录依赖，最后压方块
+    placed.forEach(function (t) {
+      t.kids.forEach(function (c) {
+        var pathEl = document.createElementNS(ns, 'path');
+        var x = t.x + W / 2, y = t.y + H;
+        var cx = c.x + W / 2, cy = c.y;
+        pathEl.setAttribute('d', 'M' + x + ',' + y + ' L' + x + ',' + (y + GY / 2) + ' L' + cx + ',' + (y + GY / 2) + ' L' + cx + ',' + cy);
+        pathEl.setAttribute('class', 'arch-link');
+        svg.appendChild(pathEl);
+      });
+    });
+
+    var visible = {};
+    placed.forEach(function (t) { visible[t.id] = t; });
+
+    var dipSeq = 0;
+    placed.forEach(function (t) {
+      (t.node.deps || []).forEach(function (d) {
+        var tgt = visible[d];
+        if (!tgt || tgt.id === t.id) return;
+        var x1 = t.x + W / 2, x2 = tgt.x + W / 2;
+        var dd = '';
+        if (t.y === tgt.y) {
+          // 同一行：走方块下面的走线槽，逐条错开深度，避免几条线糊成一根
+          var dip = t.y + H + 12 + (dipSeq++ % 4) * 7;
+          dd = 'M' + x1 + ',' + (t.y + H) + ' L' + x1 + ',' + dip + ' L' + x2 + ',' + dip + ' L' + x2 + ',' + (tgt.y + H);
+        } else if (tgt.y > t.y) {
+          var mid = tgt.y - GY / 2;
+          dd = 'M' + x1 + ',' + (t.y + H) + ' L' + x1 + ',' + mid + ' L' + x2 + ',' + mid + ' L' + x2 + ',' + tgt.y;
+        } else {
+          var mid2 = t.y + H + GY / 2;
+          dd = 'M' + x1 + ',' + (t.y + H) + ' L' + x1 + ',' + mid2 + ' L' + x2 + ',' + mid2 + ' L' + x2 + ',' + (tgt.y + H);
+        }
+        var pathEl = document.createElementNS(ns, 'path');
+        pathEl.setAttribute('d', dd);
+        pathEl.setAttribute('class', 'arch-dep');
+        pathEl.setAttribute('marker-end', 'url(#archArrow)');
+        svg.appendChild(pathEl);
+      });
+    });
+
+    placed.forEach(function (t) {
+      var n = t.node;
+      var grp = document.createElementNS(ns, 'g');
+      grp.setAttribute('class', 'arch-node' + (n.entry ? ' entry' : ''));
+      grp.setAttribute('transform', 'translate(' + t.x + ',' + t.y + ')');
+
+      var rect = document.createElementNS(ns, 'rect');
+      rect.setAttribute('width', String(W));
+      rect.setAttribute('height', String(H));
+      rect.setAttribute('rx', '10');
+      grp.appendChild(rect);
+
+      var nm = n.id === '.' ? '项目根' : shortName(n.id);
+      var t1 = document.createElementNS(ns, 'text');
+      t1.setAttribute('x', '12');
+      t1.setAttribute('y', '20');
+      t1.setAttribute('class', 'arch-name');
+      t1.textContent = nm.length > 13 ? nm.slice(0, 12) + '…' : nm;
+      grp.appendChild(t1);
+
+      var label = state.labels && state.labels.nodes && state.labels.nodes[n.id];
+      var t2 = document.createElementNS(ns, 'text');
+      t2.setAttribute('x', '12');
+      t2.setAttribute('y', '38');
+      t2.setAttribute('class', 'arch-sub');
+      t2.textContent = label ? (label.length > 15 ? label.slice(0, 14) + '…' : label) : (n.files + ' 个文件');
+      grp.appendChild(t2);
+
+      if (t.children.length) {
+        var tg = document.createElementNS(ns, 'text');
+        tg.setAttribute('x', String(W - 16));
+        tg.setAttribute('y', '22');
+        tg.setAttribute('class', 'arch-toggle');
+        tg.textContent = state.archCollapsed[t.id] ? '＋' : '－';
+        tg.addEventListener('click', function (e) {
+          e.stopPropagation();
+          state.archCollapsed[t.id] = !state.archCollapsed[t.id];
+          renderArch();
+        });
+        grp.appendChild(tg);
+      }
+
+      var tip = document.createElementNS(ns, 'title');
+      tip.textContent = n.id + '（' + n.files + ' 个文件）' + (label ? '：' + label : '');
       grp.appendChild(tip);
 
       grp.addEventListener('click', function () { showArchFiles(n); });
