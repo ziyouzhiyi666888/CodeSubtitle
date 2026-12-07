@@ -68,6 +68,7 @@ type Settings struct {
 	BaseURL  string `json:"base_url"`
 	Model    string `json:"model"`
 	APIKey   string `json:"api_key"`
+	Tone     string `json:"tone"` // plain=大白话（默认） / tech=专业
 }
 
 // Store 负责配置文件的读写，并发安全。
@@ -120,6 +121,7 @@ func (st *Store) load() {
 	var s Settings
 	if json.Unmarshal(data, &s) == nil {
 		s.APIKey = NormalizeKey(s.APIKey)
+		s.Tone = NormalizeTone(s.Tone)
 		st.s = s
 	}
 }
@@ -144,6 +146,7 @@ func (st *Store) Save(ns Settings) error {
 	ns.BaseURL = strings.TrimRight(strings.TrimSpace(ns.BaseURL), "/")
 	ns.Model = strings.TrimSpace(ns.Model)
 	ns.Provider = strings.TrimSpace(ns.Provider)
+	ns.Tone = NormalizeTone(ns.Tone)
 
 	data, err := json.MarshalIndent(ns, "", "  ")
 	if err != nil {
@@ -222,4 +225,12 @@ func isEnvName(s string) bool {
 
 func isKeyStart(c byte) bool {
 	return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
+// NormalizeTone 把字幕风格收敛成两个合法档位，默认大白话。
+func NormalizeTone(s string) string {
+	if strings.EqualFold(strings.TrimSpace(s), "tech") {
+		return "tech"
+	}
+	return "plain"
 }

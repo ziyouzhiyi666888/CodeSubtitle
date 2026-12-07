@@ -70,7 +70,7 @@ func Split(code []string, threshold, size int) []Batch {
 
 // Run 并发执行全部批次，每完成一批立刻回调 emit。
 // emit 由单个收集协程顺序调用，回调内部可以直接写 SSE，不需要再加锁。
-func Run(ctx context.Context, cl *llm.Client, lang string, code []string, workers int, emit func(Result)) {
+func Run(ctx context.Context, cl *llm.Client, lang, tone string, code []string, workers int, emit func(Result)) {
 	batches := Split(code, Threshold, BatchSize)
 	if len(batches) == 0 {
 		return
@@ -88,7 +88,7 @@ func Run(ctx context.Context, cl *llm.Client, lang string, code []string, worker
 		go func() {
 			defer wg.Done()
 			for b := range jobs {
-				results <- runOne(ctx, cl, lang, b)
+				results <- runOne(ctx, cl, lang, tone, b)
 			}
 		}()
 	}
@@ -115,7 +115,7 @@ func Run(ctx context.Context, cl *llm.Client, lang string, code []string, worker
 }
 
 // runOne 负责单批翻译与重试。鉴权类错误不重试——重试一百次也是 401。
-func runOne(ctx context.Context, cl *llm.Client, lang string, b Batch) Result {
+func runOne(ctx context.Context, cl *llm.Client, lang, tone string, b Batch) Result {
 	backoff := 2 * time.Second
 	var lastErr error
 
@@ -129,7 +129,7 @@ func runOne(ctx context.Context, cl *llm.Client, lang string, b Batch) Result {
 			backoff *= 2
 		}
 
-		subs, matched, err := cl.Translate(ctx, lang, b.From, b.Lines)
+		subs, matched, err := cl.Translate(ctx, lang, tone, b.From, b.Lines)
 		if err == nil {
 			missing := len(b.Lines) - matched
 			if missing < 0 {

@@ -66,7 +66,7 @@ func (c *Cache) Dir() string { return c.dir }
 // Key 由「文件内容 + 模型 + 接口地址 + 语言 + 提示词版本」共同决定。
 // 加语言是因为同一份内容按 .go 和 .txt 打开时，提示词里的语言提示不同，
 // 结果不该互相串用。
-func (c *Cache) Key(model, baseURL, lang, content string) string {
+func (c *Cache) Key(model, baseURL, lang, tone, content string) string {
 	h := sha256.New()
 	h.Write([]byte(content))
 	h.Write([]byte{0})
@@ -75,6 +75,8 @@ func (c *Cache) Key(model, baseURL, lang, content string) string {
 	h.Write([]byte(normalizeBase(baseURL)))
 	h.Write([]byte{0})
 	h.Write([]byte(lang))
+	h.Write([]byte{0})
+	h.Write([]byte(llm.NormalizeTone(tone)))
 	h.Write([]byte{0})
 	h.Write([]byte(llm.PromptVersion))
 	return hex.EncodeToString(h.Sum(nil))

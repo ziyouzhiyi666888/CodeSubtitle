@@ -23,6 +23,7 @@
   <div class="actions">
     <button id="btnCC" class="chip on" title="切换双语字幕">CC 双语字幕：开启</button>
     <button id="btnRisk" class="chip" title="只显示高危/敏感行">仅看高危/敏感</button>
+    <button id="btnArch" class="chip ghost" hidden title="看这个项目的结构图，点方块看模块代码">🗺 结构图</button>
     <button id="btnRetry" class="chip ghost" hidden title="忽略缓存，重新翻译">重新翻译</button>
     <button id="btnKey" class="btn primary">🔑 API 密钥设置</button>
   </div>
@@ -55,6 +56,7 @@
       </div>
     </div>
     <div class="code" id="code" hidden></div>
+    <div class="arch" id="arch" hidden></div>
   </section>
 </main>
 
@@ -93,6 +95,14 @@
         <input id="fKey" type="password" spellcheck="false" placeholder="sk-...">
         <button class="icon-btn" id="btnEye" type="button">👁</button>
       </div>
+    </label>
+
+    <label class="field">
+      <span>字幕风格</span>
+      <select id="fTone">
+        <option value="plain">大白话（推荐，不懂代码也能看懂）</option>
+        <option value="tech">专业（保留术语，给写代码的人看）</option>
+      </select>
     </label>
 
     <p class="hint" id="fHint"></p>

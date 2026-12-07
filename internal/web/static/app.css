@@ -312,3 +312,21 @@ body.cc-off .row.risk-danger { background: transparent; }
 /* 行号没对齐的批次：整批淡黄底，提示可能错位 */
 .row.partial { background: rgba(245, 158, 11, .10); }
 .row.partial .sl { opacity: .82; }
+
+/* ---------------- 架构图 ---------------- */
+.arch { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; overflow: auto; }
+.arch-head { display: flex; flex-direction: column; gap: 8px; }
+.arch-intro { margin: 0; font-size: 13px; line-height: 1.7; color: #3b4252; background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; }
+.arch-order { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.arch-scroll { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: #fbfbff; padding: 8px; }
+.arch-svg { display: block; }
+.arch-edge { fill: none; stroke: #c9cbe0; stroke-width: 1.4; }
+.arch-node rect { fill: #fff; stroke: #d9dcec; stroke-width: 1.2; cursor: pointer; transition: fill .15s ease, stroke .15s ease; }
+.arch-node:hover rect { fill: var(--accent-soft); stroke: #b9bcff; }
+.arch-node.entry rect { stroke: #8b5cf6; stroke-width: 2; }
+.arch-name { font-size: 13px; font-weight: 600; fill: var(--text); pointer-events: none; }
+.arch-sub { font-size: 11px; fill: var(--muted); pointer-events: none; }
+.arch-files { display: flex; flex-direction: column; gap: 4px; }
+.arch-files-head { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
+.arch-file { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 7px 10px; font-size: 12px; color: #3b4252; cursor: pointer; }
+.arch-file:hover { border-color: #c7c9ff; background: #fafbff; color: var(--accent); }

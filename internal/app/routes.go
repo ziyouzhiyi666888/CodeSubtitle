@@ -59,6 +59,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			"base_url":   st.BaseURL,
 			"model":      st.Model,
 			"key_masked": config.MaskKey(st.APIKey),
+			"tone":       st.Tone,
 		},
 		"providers": config.Providers(),
 		"cache_dir": s.cache.Dir(),
@@ -71,6 +72,7 @@ type configReq struct {
 	BaseURL  string `json:"base_url"`
 	Model    string `json:"model"`
 	APIKey   string `json:"api_key"`
+	Tone     string `json:"tone"`
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +102,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		BaseURL:  req.BaseURL,
 		Model:    req.Model,
 		APIKey:   req.APIKey,
+		Tone:     req.Tone,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "保存失败："+err.Error())
@@ -328,7 +331,8 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	content := strings.Join(fe.Lines, "\n")
-	key := s.cache.Key(s.store.Get().Model, s.store.Get().BaseURL, fe.Lang, content)
+	st0 := s.store.Get()
+	key := s.cache.Key(st0.Model, st0.BaseURL, fe.Lang, st0.Tone, content)
 
 	resp := map[string]interface{}{
 		"path":     fe.Path,
@@ -441,7 +445,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	content := strings.Join(fe.Lines, "\n")
-	key := s.cache.Key(st.Model, st.BaseURL, fe.Lang, content)
+	key := s.cache.Key(st.Model, st.BaseURL, fe.Lang, st.Tone, content)
 
 	// 缓存命中：0 毫秒返回，不产生任何 API 调用。
 	if !force {
@@ -466,7 +470,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	missingLines := 0
 	client := llm.New(st.BaseURL, st.APIKey, st.Model)
 
-	translate.Run(r.Context(), client, fe.Lang, fe.Lines, translate.Workers, func(res translate.Result) {
+	translate.Run(r.Context(), client, fe.Lang, st.Tone, fe.Lines, translate.Workers, func(res translate.Result) {
 		if res.Err != nil {
 			allOK = false
 			send("fail", map[string]interface{}{

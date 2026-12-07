@@ -150,7 +150,7 @@ func TestTranslateStreaming(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "test-key", "test-model")
-	subs, matched, err := c.Translate(context.Background(), "go", 1, []string{`fmt.Println("hi")`})
+	subs, matched, err := c.Translate(context.Background(), "go", "plain", 1, []string{`fmt.Println("hi")`})
 	if err != nil {
 		t.Fatalf("流式翻译失败: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestTranslateRejectsTruncatedStream(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "k", "m")
-	if _, _, err := c.Translate(context.Background(), "go", 1, []string{"x"}); err == nil {
+	if _, _, err := c.Translate(context.Background(), "go", "plain", 1, []string{"x"}); err == nil {
 		t.Fatal("输出被截断时应报错")
 	}
 }
@@ -211,7 +211,7 @@ func TestTranslateRejectsTruncatedWhole(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, err := New(srv.URL, "k", "m").Translate(context.Background(), "go", 1, []string{"x"}); err == nil {
+	if _, _, err := New(srv.URL, "k", "m").Translate(context.Background(), "go", "plain", 1, []string{"x"}); err == nil {
 		t.Fatal("非流式截断应报错")
 	}
 }

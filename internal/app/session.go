@@ -56,6 +56,18 @@ func (s *Session) File(p string) (*FileEntry, bool) {
 	return f, ok
 }
 
+// All 返回全部文件快照（副本），供架构图等只读分析使用。
+func (s *Session) All() []*FileEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*FileEntry, 0, len(s.Files))
+	for _, f := range s.Files {
+		out = append(out, f)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
 // FirstPath 返回排序后的第一个文件，用于导入后自动打开。
 func (s *Session) FirstPath() string {
 	s.mu.RLock()

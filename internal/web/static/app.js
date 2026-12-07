@@ -19,6 +19,9 @@
     done: 0,
     es: null,
     gen: 0,
+    arch: null,
+    labels: null,
+    archView: false,
     pendingEntries: null,
     configured: false,
     keyMasked: '',
@@ -233,6 +236,12 @@
         // 走 /api/file 的过期路径与服务端 SSE 的 expired 分支保持同一收场：
         // 清 pid、清树、回到空态并弹提示，不能只留一句 toast 让人继续点空。
         state.pid = null;
+        state.archView = false;
+        state.arch = null;
+        state.labels = null;
+        $('arch').hidden = true;
+        $('btnArch').hidden = true;
+        $('btnArch').classList.remove('on');
         $('code').hidden = true;
         $('empty').hidden = false;
         renderTree([]);
@@ -245,6 +254,12 @@
   }
 
   function renderFile(res) {
+    if (state.archView) {
+      state.archView = false;
+      $('btnArch').classList.remove('on');
+      $('arch').hidden = true;
+      $('code').hidden = false;
+    }
     state.lines = res.code || [];
     state.lang = res.language || 'text';
     state.rowIndex = {};
@@ -543,8 +558,266 @@
       }
       toast('已导入 ' + res.file_count + ' 个文件' + (res.skipped ? '，跳过 ' + res.skipped + ' 个' : ''));
       if (res.first_path) openFile(res.first_path);
+      loadArch(state.pid);
+      $('btnArch').hidden = false;
     } catch (e) {
       showNotice('导入失败', e.message);
+    }
+  }
+
+  /* ---------------- 架构图 ---------------- */
+
+  async function loadArch(pid) {
+    state.arch = null;
+    state.labels = null;
+    try {
+      var r = await api('/api/arch?pid=' + enc(pid));
+      state.arch = r.graph || null;
+      state.labels = r.labels || null;
+      if (state.archView) renderArch();
+    } catch (e) {
+      // 结构图是增值功能，拉取失败不能打断正常阅读
+    }
+  }
+
+  function toggleArch() {
+    state.archView = !state.archView;
+    $('btnArch').classList.toggle('on', state.archView);
+    $('arch').hidden = !state.archView;
+    if (state.archView) {
+      $('code').hidden = true;
+      $('empty').hidden = true;
+      renderArch();
+    } else {
+      $('arch').hidden = true;
+      $('code').hidden = !state.path;
+      $('empty').hidden = !!state.path;
+    }
+  }
+
+  function archNode(id) {
+    if (!state.arch) return null;
+    for (var i = 0; i < state.arch.nodes.length; i++) {
+      if (state.arch.nodes[i].id === id) return state.arch.nodes[i];
+    }
+    return null;
+  }
+
+  // 依赖层数：被依赖的在下层，用它的在上层
+  function archDepth(g) {
+    var depth = {};
+    g.nodes.forEach(function (n) { depth[n.id] = 0; });
+    for (var pass = 0; pass < g.nodes.length; pass++) {
+      var changed = false;
+      g.nodes.forEach(function (n) {
+        (n.deps || []).forEach(function (d) {
+          if (depth[d] !== undefined && depth[d] + 1 > depth[n.id]) {
+            depth[n.id] = depth[d] + 1;
+            changed = true;
+          }
+        });
+      });
+      if (!changed) break;
+    }
+    return depth;
+  }
+
+  function archOrder() {
+    if (state.labels && state.labels.order && state.labels.order.length) {
+      return state.labels.order.filter(function (id) { return !!archNode(id); });
+    }
+    var out = [];
+    (state.arch.entry || []).forEach(function (id) { if (archNode(id)) out.push(id); });
+    var depth = archDepth(state.arch);
+    state.arch.nodes.slice().sort(function (a, b) { return depth[b.id] - depth[a.id]; })
+      .forEach(function (n) { if (out.indexOf(n.id) < 0 && out.length < 5) out.push(n.id); });
+    return out.slice(0, 5);
+  }
+
+  function renderArch() {
+    var box = $('arch');
+    box.innerHTML = '';
+    var g = state.arch;
+    if (!g || !g.nodes || !g.nodes.length) {
+      box.innerHTML = '<div class="tree-empty">还没有可分析的项目，先拖入代码文件夹。</div>';
+      return;
+    }
+
+    var head = document.createElement('div');
+    head.className = 'arch-head';
+    var intro = (state.labels && state.labels.intro) ||
+      '按目录画的结构图：箭头表示「谁用到谁」，最左边是底层，右边是上层。点方框看它有哪些文件。';
+    var p = document.createElement('p');
+    p.className = 'arch-intro';
+    p.textContent = intro;
+    head.appendChild(p);
+
+    var order = archOrder();
+    if (order.length) {
+      var bar = document.createElement('div');
+      bar.className = 'arch-order';
+      var lab = document.createElement('span');
+      lab.textContent = '建议顺序：';
+      bar.appendChild(lab);
+      order.forEach(function (id, i) {
+        var n = archNode(id);
+        if (!n) return;
+        var b = document.createElement('button');
+        b.className = 'chip';
+        b.textContent = (i + 1) + '. ' + n.name;
+        b.addEventListener('click', function () { showArchFiles(n); });
+        bar.appendChild(b);
+      });
+      head.appendChild(bar);
+    }
+
+    if (!state.labels) {
+      var ai = document.createElement('button');
+      ai.className = 'btn small';
+      ai.textContent = '✨ 让 AI 写导读（会用一次 Token）';
+      ai.addEventListener('click', requestLabels);
+      head.appendChild(ai);
+    }
+    box.appendChild(head);
+
+    var depth = archDepth(g);
+    var rows = {};
+    g.nodes.forEach(function (n) {
+      var d = depth[n.id] || 0;
+      (rows[d] = rows[d] || []).push(n);
+    });
+
+    var W = 176, H = 54, GX = 34, GY = 66, PAD = 24;
+    var maxRow = 1;
+    Object.keys(rows).forEach(function (k) { maxRow = Math.max(maxRow, rows[k].length); });
+    var width = PAD * 2 + maxRow * W + (maxRow - 1) * GX;
+    var height = PAD * 2 + (Object.keys(rows).length) * H + (Object.keys(rows).length - 1) * GY;
+
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('class', 'arch-svg');
+
+    var pos = {};
+    Object.keys(rows).forEach(function (k) {
+      var row = rows[k].slice().sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+      var total = row.length;
+      row.forEach(function (n, i) {
+        var x = PAD + i * (W + GX) + Math.max(0, (maxRow - total) * (W + GX) / 2);
+        var y = PAD + Number(k) * (H + GY);
+        pos[n.id] = { x: x, y: y };
+      });
+    });
+
+    g.nodes.forEach(function (n) {
+      (n.deps || []).forEach(function (d) {
+        var a = pos[d], b = pos[n.id];
+        if (!a || !b) return;
+        var pathEl = document.createElementNS(ns, 'path');
+        var x1 = a.x + W / 2, y1 = a.y + H, x2 = b.x + W / 2, y2 = b.y;
+        pathEl.setAttribute('d', 'M' + x1 + ',' + y1 + ' C' + x1 + ',' + (y1 + 28) + ' ' + x2 + ',' + (y2 - 28) + ' ' + x2 + ',' + y2);
+        pathEl.setAttribute('class', 'arch-edge');
+        svg.appendChild(pathEl);
+      });
+    });
+
+    g.nodes.forEach(function (n) {
+      var pt = pos[n.id];
+      if (!pt) return;
+      var grp = document.createElementNS(ns, 'g');
+      grp.setAttribute('class', 'arch-node' + (n.entry ? ' entry' : ''));
+      grp.setAttribute('transform', 'translate(' + pt.x + ',' + pt.y + ')');
+
+      var rect = document.createElementNS(ns, 'rect');
+      rect.setAttribute('width', String(W));
+      rect.setAttribute('height', String(H));
+      rect.setAttribute('rx', '10');
+      grp.appendChild(rect);
+
+      var t1 = document.createElementNS(ns, 'text');
+      t1.setAttribute('x', '12');
+      t1.setAttribute('y', '20');
+      t1.setAttribute('class', 'arch-name');
+      t1.textContent = n.name.length > 14 ? n.name.slice(0, 13) + '…' : n.name;
+      grp.appendChild(t1);
+
+      var label = state.labels && state.labels.nodes && state.labels.nodes[n.id];
+      var t2 = document.createElementNS(ns, 'text');
+      t2.setAttribute('x', '12');
+      t2.setAttribute('y', '38');
+      t2.setAttribute('class', 'arch-sub');
+      t2.textContent = label ? (label.length > 16 ? label.slice(0, 15) + '…' : label) : (n.files + ' 个文件');
+      grp.appendChild(t2);
+
+      var tip = document.createElementNS(ns, 'title');
+      tip.textContent = n.name + '（' + n.files + ' 个文件）' + (label ? '：' + label : '');
+      grp.appendChild(tip);
+
+      grp.addEventListener('click', function () { showArchFiles(n); });
+      svg.appendChild(grp);
+    });
+
+    var scroll = document.createElement('div');
+    scroll.className = 'arch-scroll';
+    scroll.appendChild(svg);
+    box.appendChild(scroll);
+
+    var list = document.createElement('div');
+    list.className = 'arch-files';
+    list.id = 'archFiles';
+    box.appendChild(list);
+  }
+
+  function showArchFiles(n) {
+    var box = $('archFiles');
+    if (!box) return;
+    box.innerHTML = '';
+    var title = document.createElement('div');
+    title.className = 'arch-files-head';
+    title.textContent = n.name + ' · ' + n.files + ' 个文件';
+    box.appendChild(title);
+    var paths = n.paths || [];
+    if (!paths.length) {
+      var none = document.createElement('div');
+      none.className = 'tree-empty';
+      none.textContent = '这个节点下没有可打开的文件';
+      box.appendChild(none);
+      return;
+    }
+    paths.forEach(function (p) {
+      var b = document.createElement('button');
+      b.className = 'arch-file';
+      b.textContent = p;
+      b.title = '点击打开并翻译这个文件';
+      b.addEventListener('click', function () {
+        toggleArch();
+        openFile(p, null);
+      });
+      box.appendChild(b);
+    });
+  }
+
+  async function requestLabels() {
+    if (!state.pid) return;
+    if (!state.configured) {
+      openModal('modalKey');
+      toast('先填 API 密钥，才能让 AI 写导读');
+      return;
+    }
+    toast('AI 正在读项目结构，稍等十几秒…');
+    try {
+      var l = await api('/api/arch/labels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pid: state.pid })
+      });
+      state.labels = l;
+      renderArch();
+      toast('导读已生成');
+    } catch (e) {
+      toast('导读生成失败：' + e.message);
     }
   }
 
@@ -600,7 +873,8 @@
       provider: $('fProvider').value,
       base_url: $('fBase').value.trim(),
       model: $('fModel').value.trim(),
-      api_key: $('fKey').value.trim()
+      api_key: $('fKey').value.trim(),
+      tone: $('fTone').value
     };
   }
 
@@ -619,6 +893,7 @@
       if (state.settings.base_url) $('fBase').value = state.settings.base_url;
       if (state.settings.model) $('fModel').value = state.settings.model;
       if (state.keyMasked) $('fKey').placeholder = state.keyMasked + '（已保存，留空则不变）';
+      if (state.settings.tone) $('fTone').value = state.settings.tone;
     } catch (e) {
       toast('初始化失败：' + e.message);
     }
@@ -698,6 +973,7 @@
 
     $('btnSave').addEventListener('click', async function () {
       var body = formBody();
+      var oldTone = state.settings.tone || 'plain';
       if (!body.api_key && !state.configured && !state.keyMasked) {
         $('testline').className = 'testline bad';
         $('testline').textContent = '● 请先填写 API Key';
@@ -712,8 +988,9 @@
         });
         state.configured = true;
         state.keyMasked = body.api_key ? '••••••••' : state.keyMasked;
+        state.settings.tone = body.tone;
         closeModal('modalKey');
-        toast('已保存');
+        toast(body.tone !== oldTone ? '已保存：换了风格，重新翻译才会变过来' : '已保存');
         if (state.pendingEntries) {
           var pending = state.pendingEntries;
           state.pendingEntries = null;
@@ -741,6 +1018,8 @@
         toast(hit ? '当前文件有 ' + hit + ' 处风险行' : '当前文件没有发现风险行');
       }
     });
+
+    $('btnArch').addEventListener('click', toggleArch);
 
     $('btnRetry').addEventListener('click', function () {
       if (!state.path) return;

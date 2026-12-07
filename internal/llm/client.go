@@ -163,10 +163,40 @@ type streamChunk struct {
 	} `json:"error"`
 }
 
+// Chat 是给「架构导读」这类非字幕任务用的一次性问答：只取完整文本，不做行号对齐。
+func (c *Client) Chat(ctx context.Context, system, user string) (string, error) {
+	req := chatRequest{
+		Model: c.Model,
+		Messages: []chatMessage{
+			{Role: "system", Content: system},
+			{Role: "user", Content: user},
+		},
+		MaxTokens: 2000,
+		Stream:    false,
+	}
+	if supportsTemperature(c.Model) {
+		zero := 0.0
+		req.Temperature = &zero
+	}
+	resp, err := c.post(ctx, req)
+	if err != nil && isMaxTokensRejected(err) {
+		req.MaxTokens = 0
+		resp, err = c.post(ctx, req)
+	}
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return readStream(resp.Body)
+	}
+	return readWhole(resp.Body, true)
+}
+
 // Translate 请求一批代码的中文字幕。
 // 第二个返回值是本批真正对齐成功的行数，供上层判断能否写缓存。
-func (c *Client) Translate(ctx context.Context, lang string, from int, lines []string) ([]SubLine, int, error) {
-	req := c.buildRequest(lang, from, lines)
+func (c *Client) Translate(ctx context.Context, lang, tone string, from int, lines []string) ([]SubLine, int, error) {
+	req := c.buildRequest(lang, tone, from, lines)
 
 	resp, err := c.post(ctx, req)
 	if err != nil && isMaxTokensRejected(err) {
@@ -194,11 +224,11 @@ func (c *Client) Translate(ctx context.Context, lang string, from int, lines []s
 	return Parse(content, from, len(lines))
 }
 
-func (c *Client) buildRequest(lang string, from int, lines []string) chatRequest {
+func (c *Client) buildRequest(lang, tone string, from int, lines []string) chatRequest {
 	req := chatRequest{
 		Model: c.Model,
 		Messages: []chatMessage{
-			{Role: "system", Content: SystemPrompt(lang)},
+			{Role: "system", Content: SystemPrompt(lang, tone)},
 			{Role: "user", Content: UserPrompt(lang, from, lines)},
 		},
 		MaxTokens: 6000,
