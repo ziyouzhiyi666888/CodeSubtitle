@@ -4,3 +4,10 @@
 
 # 本地缓存
 .codesubtitle_cache/
+
+# 内部工作文件（审查记录、任务书、基线，不对外）
+brief.md
+review-*.log
+review-*.txt
+review-*.jsonl
+review-baseline.txt
