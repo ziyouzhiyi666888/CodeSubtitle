@@ -1,8 +1,14 @@
 # CodeSubtitle · 双语代码阅读器
 
+![Go](https://img.shields.io/badge/Go-1.20%2B-00ADD8?logo=go&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-green)
+![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white)
+![Release](https://img.shields.io/github/v/release/ziyouzhiyi666888/CodeSubtitle?color=4f46e5)
+![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
+
 ![字幕界面](docs/screenshot.png)
 
-把代码变成「英文原文 + 中文大白话字幕」的双行对照阅读器，像看电影字幕一样读代码，
+免费开源。把代码变成「英文原文 + 中文大白话字幕」的双行对照阅读器，像看电影字幕一样读代码，
 同时把删库、删文件、扣款这类高危行标红，方便老板和甲方抽查。
 
 - 纯 Go 标准库，零第三方依赖
